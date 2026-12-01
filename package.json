@@ -1,0 +1,19 @@
+{
+  "name": "barino-pro",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js && node --check agentic-scheduling-blueprint/standalone/assets/auth.js && node --check agentic-scheduling-blueprint/standalone/assets/app.js",
+    "lint": "node --check server.js && node --check agentic-scheduling-blueprint/standalone/assets/auth.js && node --check agentic-scheduling-blueprint/standalone/assets/app.js",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1"
+  }
+}

@@ -1,0 +1,483 @@
+# AGENTS.md — Engineering Rules for AI Agents
+
+## 1. Mission and product context
+
+You are contributing to **Barino** («بارینو»), a delivery-and-collection platform for the Iranian
+wholesale trade. A wholesale owner (صاحب عمده‌فروشی) loads a delivery list for the day — which shop,
+which goods, how many — and hands it to a driver (راننده). The driver visits the shops in route
+order, shows the items, the shopkeeper (مغازه‌دار) signs on the device, and any mismatch is corrected
+on the spot with a photo attached. The owner watches progress live and, at month end, has every
+signature, photo and dispute on record. Cheques received from shopkeepers are registered against
+deliveries, reminded before their due date, and closed as cleared or bounced.
+
+This is an evidence and reconciliation product, not a CRUD app. The following invariants are
+non-negotiable and override convenience:
+
+- **No unproven delivery.** A shop stop may never become `DELIVERED` without a valid delivery
+  evidence record: shopkeeper signature, verified mobile (OTP), timestamp, device context and the
+  exact delivered quantities.
+- **Quantities are facts, not suggestions.** The driver may reduce a delivered quantity only through
+  an explicit correction that records planned vs. delivered, a reason, and an optional photo. The
+  original planned list is never overwritten.
+- **Immutable evidence.** Signatures, photos, receipts and corrections are append-only. A correction
+  is a new superseding record, never an edit of the original.
+- **A cheque is not cash.** Cheque status, allocations and reminders are append-only, audited and
+  protected by database constraints. Only `CLEARED` moves money.
+- **No time or money guessing.** Instants are UTC, business days use `Asia/Tehran`, Jalali dates are
+  display-only, and money is integer IRR — never floating point.
+- **Location serves operations, not surveillance.** Driver location is coarse, consent-based,
+  visible only to the owner and operations, and never a substitute for a delivery proof.
+
+Make the smallest correct, maintainable, secure change that satisfies an approved specification.
+Do not silently expand scope.
+
+## 2. Source-of-truth hierarchy
+
+When instructions conflict, use this order:
+
+1. Explicit user instruction for the current task.
+2. Approved feature `SPEC.md`.
+3. Approved feature `PLAN.md`.
+4. Accepted ADRs in `docs/adr/`.
+5. `docs/SRS.md` and `docs/ARCHITECTURE.md`.
+6. Existing implementation and tests.
+7. Your assumptions.
+
+Never treat an assumption as an approved requirement. Record unresolved product or technical
+questions in the feature spec, and ask when the answer changes data integrity, financial
+correctness, security, user-visible behavior, or scope.
+
+## 3. Roles and authorization
+
+There are exactly three product roles. Do not introduce a fourth user role without an approved
+specification and an ADR.
+
+| Code | Persian | Account | Core permissions |
+|---|---|---|---|
+| `WHOLESALE_OWNER` | صاحب عمده‌فروشی | Business | Owns shops, delivery lists, drivers, invoices, cheques and reports for their own business. |
+| `DRIVER` | راننده | Person | Sees and advances only the stops assigned to them; captures delivery evidence. |
+| `SHOPKEEPER` | مغازه‌دار | Business | Sees own incoming deliveries, signs, disputes, and views own invoices and cheques. |
+
+Rules:
+
+- Enforce role **and** object ownership server-side on every request. A driver scoped to one
+  business must never read another business's delivery list.
+- A user cannot change their own role. Internal support access is out of scope for this product
+  version.
+- Shopkeepers are linked to a delivery by verified mobile or a business invitation, never by a
+  free-typed name, so a stop cannot be signed by the wrong party.
+- Mask sensitive data (cheque serials, national IDs, bank details, other shops' financials) for
+  roles that do not own it.
+- Never rely on the UI to enforce a permission, a quantity or a financial rule.
+
+## 4. Feature intake gate
+
+Before implementing a new feature or a material behavior change:
+
+1. Read this file plus the relevant SRS, architecture, ADRs and existing code.
+2. Register the item in `Task-List.md` with its `BF-##` ID, priority, dependencies, status and
+   document links.
+3. Create `docs/features/<ID>-<short-name>/SPEC.md` and `PLAN.md`.
+4. In `SPEC.md`, define problem, actors, scope, non-goals, user journey, requirements, business
+   rules, UI/API behavior, data impact, security/privacy, edge cases (including offline) and
+   measurable acceptance criteria.
+5. In `PLAN.md`, list ordered steps, tests to write first, migration/rollback, documentation changes
+   and completion checks.
+6. Create an ADR when the decision changes boundaries, the data model, consistency, evidence
+   handling, financial semantics, security, deployment or a long-lived dependency. Otherwise state
+   in the plan why no ADR is needed.
+7. Obtain human approval before changing product behavior, data contracts, security, financial
+   rules or architecture.
+8. Only then implement.
+
+A small bug fix may use a lightweight task entry, but any behavior change still needs a test and a
+documented expected result. Do not create placeholder specs to bypass the gate.
+
+## 5. Required development method: TDD
+
+Use Red → Green → Refactor for every behavior change:
+
+1. **Red:** write a focused test that expresses the behavior and fails for the expected reason.
+2. **Green:** implement the minimum needed to pass.
+3. **Refactor:** improve structure without changing behavior.
+4. Add regression tests for every discovered defect.
+5. Run the relevant suite after each meaningful change.
+
+Tests must assert observable behavior, not private implementation details. Do not write
+implementation first and add superficial tests afterwards.
+
+### Test layers
+
+- **Unit:** validation, quantity/correction rules, money and time value objects, cheque state
+  machine, signature manifest hashing, Jalali conversion boundaries.
+- **Integration:** repositories, transactions, API endpoints, migrations, storage adapter
+  contracts, outbox dispatch.
+- **Contract:** API schemas, SMS delivery reports, cheque inquiry payloads.
+- **End-to-end:** owner builds a delivery list → dispatches to a driver → driver delivers with
+  signature and corrected quantity → owner sees the status → cheque reminder and outcome.
+- **Security:** role and object-level authorization (IDOR on deliveries, shops, cheques,
+  documents), OTP rate limits, signed evidence URLs, upload validation.
+- **Concurrency:** one driver accepting a stop twice; two drivers claiming the same stop; duplicate
+  evidence submission; two finance actions on one cheque.
+- **Time/financial boundaries:** Tehran day rollover, cheque due-date reminders, month-end
+  reconciliation, integer overflow guards.
+
+SQLite is fine for fast local tests, but never a substitute for PostgreSQL integration and
+concurrency tests. Do not claim financial or assignment safety based on SQLite alone.
+
+### UI verification
+
+The `standalone/` demo has no test runner by design. Static assets must at least pass
+`node --check` for scripts and load without console errors. Manual browser checks are reported as
+manual; automated coverage is not claimed unless it exists.
+
+## 6. Architecture principles
+
+- Start with a **modular monolith** and explicit domain boundaries.
+- Planned modules: `identity`, `parties` (businesses, shops, drivers, vehicles), `delivery`
+  (lists, stops, items, route order), `dispatch` (driver assignment), `evidence` (signature,
+  photos, manifest), `finance` (invoices, cheques, allocations, ledger), `disputes`,
+  `notifications`, `reporting`.
+- Keep business rules out of HTTP handlers, Vue components and page scripts.
+- Separate API, application/use-case, domain and infrastructure concerns; inject adapters at
+  module boundaries.
+- Prefer boring, proven technology. Avoid premature microservices, event sourcing, CQRS and
+  distributed locks.
+- Model money, quantities, phone numbers, national IDs, cheque serials and time intervals as value
+  objects, not loose primitives.
+- Persist instants in UTC; evaluate business days in `Asia/Tehran`; render Jalali only for display.
+- Make important side effects explicit, idempotent and observable.
+
+## 7. Backend rules
+
+- Python 3.12+ with type hints throughout.
+- FastAPI routers handle only HTTP: parsing, auth context, response mapping, status codes.
+- Use cases live in application services; invariants live in domain logic.
+- Pydantic schemas for requests/responses; never expose ORM objects.
+- SQLAlchemy 2.x typed mappings with explicit transaction boundaries; Alembic for every schema
+  change; never `create_all()` in production.
+- Request-scoped sessions, closed reliably. No network calls while holding a transaction or row
+  lock.
+- Stable error codes and one envelope:
+  `{"error": {"code": "...", "message": "...", "fields": {...}, "request_id": "..."}}`.
+- Cursor pagination for event streams, limit pagination for searchable lists.
+- `Idempotency-Key` for delivery-list creation, assignment acceptance, delivery finalization and
+  every cheque command.
+- Validate uploads by content sniffing, size and extension; never trust `Content-Type`.
+- Never log passwords, OTPs, tokens, signatures, cheque images, national IDs or unnecessary
+  personal data.
+
+## 8. Delivery list, dispatch and route rules
+
+### 8.1 Delivery lifecycle
+
+- `DeliveryList`: `DRAFT → PLANNED → DISPATCHED → IN_PROGRESS → COMPLETED | CANCELLED`.
+- `Stop`: `PENDING → ASSIGNED → EN_ROUTE → DELIVERED | DISPUTED | FAILED | SKIPPED`.
+- Transitions are explicit, validated by a state machine, and recorded in an append-only
+  `DeliveryEvent` with actor, reason, timestamp and correlation ID.
+- A stop reaches `DELIVERED` only through the delivery use case that persists evidence. There is no
+  generic "set status" endpoint.
+- Route order belongs to the list and may be reordered by the owner or driver before a stop is
+  reached; every reorder is recorded.
+- Cancelling a dispatched stop notifies the driver and any affected shopkeeper; a delivered stop can
+  never be cancelled.
+
+### 8.2 Assignment
+
+- One active driver per delivery list; a driver cannot hold two overlapping active runs without an
+  explicit override that is audited.
+- Accepting or assigning must be atomic under concurrency (row lock plus constraint). An expired
+  offer never becomes an assignment.
+- Reassignment is a new assignment record, never an overwrite of history.
+- Drivers see only their assigned stops and the contact data needed to complete them.
+
+### 8.3 Quantities and corrections
+
+- Planned items are snapshotted at dispatch; later edits cannot rewrite what the driver was told to
+  deliver.
+- A correction records `planned_quantity`, `delivered_quantity`, unit, reason
+  (`SHORTAGE`, `DAMAGE`, `REFUSED`, `SUBSTITUTION`, `OTHER` with note) and optionally a photo.
+- Corrections require the shopkeeper's acknowledgement in the same evidence flow. A correction is
+  never a silent edit and never deletes an item line.
+- Stock and receivables derive from delivered quantities, not planned quantities.
+
+## 9. Proof of delivery and evidence
+
+A delivery proof must contain at least:
+
+- `stop_id`, `proof_id` (server), `client_proof_id` (device-generated, unique) for idempotent
+  upload;
+- signer full name and relation (`SHOPKEEPER`, `EMPLOYEE`, `FAMILY`, `OTHER` with note);
+- signature image from the canvas, with capture metadata: signed-at UTC, device ID, app version,
+  timezone offset;
+- OTP verification for the shopkeeper's registered mobile (hashed code, verification time,
+  attempts);
+- delivered item lines with quantities, plus any correction reasons;
+- optional photos (cargo condition, storefront, receipt) and a delivery note;
+- optional coarse geolocation captured only with consent; never required to complete a delivery;
+- a SHA-256 hash over a canonical JSON manifest of metadata and file hashes.
+
+Rules:
+
+- Finalizing a delivery is idempotent: a duplicate `client_proof_id` returns the original proof.
+- Evidence rows and objects are immutable. Amendments reference the original and require a reason
+  and an actor.
+- A paper waybill photo is an exception path and must be reviewed by the owner before the stop
+  counts as delivered.
+- Signature images are served only through short-lived signed URLs after an access check.
+- Fingerprint or device biometrics may be added as an *additional* signer factor via WebAuthn after
+  an approved spec. It never replaces the signature, and raw biometric data is never stored.
+- Do not claim a legally qualified electronic signature. Legal review is required before any
+  contractual claim.
+
+## 10. Cheque and finance rules
+
+### 10.1 Money
+
+- All amounts are integer **IRR** in `BIGINT`. No floating point; no JavaScript `number` arithmetic
+  for money at the boundary — use integer strings/BigInt.
+- Currency is explicit even if only `IRR` is enabled.
+- Persian digits and thousand separators are display-only.
+
+### 10.2 Cheque lifecycle
+
+- `REGISTERED → IN_COLLECTION | CANCELLED`
+- `IN_COLLECTION → CLEARED | BOUNCED`
+- `BOUNCED → REPRESENTED | RETURNED | LEGAL_ACTION`
+- `REPRESENTED → CLEARED | BOUNCED | RETURNED`
+- `CLEARED → SETTLED`
+- `SETTLED`, `RETURNED`, `CANCELLED` are terminal.
+
+Rules:
+
+- Transitions are server-validated and recorded in an append-only `ChequeEvent` with actor,
+  timestamp, reason (mandatory for `BOUNCED`, `RETURNED`, `CANCELLED`) and source
+  (`MANUAL`, `BANK_INQUIRY`, `IMPORT`).
+- A cheque is cancelled only before deposit.
+- `BOUNCED` reopens every active allocation atomically and raises an alert for legal follow-up.
+- Cheque images and the drawer's national ID are sensitive: store outside the web root, encrypt at
+  rest, serve through short-lived signed URLs.
+- Bank inquiry is an advisory snapshot (`source_ref`, `fetched_at`); the bank statement or the
+  finance record is authoritative.
+
+### 10.3 Due-date reminders
+
+- Reminder dates are computed in `Asia/Tehran`, skipping non-business days per configuration, and
+  deduplicated per cheque/day/recipient.
+- A reminder contains shop, amount, cheque serial (masked), due date (Jalali) and the owner's
+  business name. The message template in `docs/SRS.md` is the baseline.
+- Sending a reminder is an explicit, one-click action with a preview; the recipient is the drawer
+  recorded on the cheque, never an arbitrary number.
+- Reminders are queued through the outbox after commit and retried with bounded backoff.
+- Do not send reminders during configured quiet hours; do not send more than one per cheque per
+  day.
+
+### 10.4 Allocations and settlement
+
+- The sum of active allocations for a cheque never exceeds its amount. Enforce with a row lock plus
+  a database check constraint or a materialized `allocated_amount`, and prove it under concurrency.
+- Allocation and release are atomic and idempotent per `(cheque_id, target_type, target_id)`.
+- Every financial movement produces balanced double-entry ledger lines. A cheque creates a
+  receivable until `CLEARED`; only then does it affect cash.
+- Never hard-delete a cheque, allocation or ledger entry. Reverse with a compensating entry.
+
+## 11. Frontend rules
+
+- Vue 3 Composition API with TypeScript and `<script setup>` in the product app; the
+  dependency-free `standalone/` demo is the reference implementation for UI behavior until the
+  product frontend exists.
+- The UI is **RTL-first and Persian**. All user-facing copy is Persian; identifiers, API fields and
+  code are English. Use `docs/DOMAIN-GLOSSARY.md`.
+- Mobile-first for the driver: thumb-reachable primary actions, large targets, one stop per screen,
+  clear route progress.
+- Split pages, components, composables, API clients, stores and view models. Use Pinia only for
+  genuinely shared client state.
+- Every asynchronous flow needs loading, empty, success, error, disabled and retry states. Disable
+  submit while in flight; make retries idempotent.
+- Money inputs accept Persian/Arabic digits, normalize, strip separators, submit integer strings.
+- Dates display Jalali, submit ISO 8601 UTC, and name `Asia/Tehran` where business-day semantics
+  matter.
+- Signature capture uses pointer events, scales the canvas for device pixel ratio, supports
+  clear/undo, and keeps stroke data local until submit. Provide a paper fallback and a non-drawing
+  accessible alternative.
+- Quantity correction UI must show planned vs. new quantity side by side and require a reason.
+- Ensure semantic HTML, labels, keyboard navigation, visible focus and accessible errors
+  (`aria-describedby`, `role="alert"`, focus the first invalid field).
+- Respect `prefers-reduced-motion`; no animation may block input.
+- Do not put authorization or financial decisions only in the UI.
+
+## 12. API and compatibility
+
+- Public APIs are versioned under `/api/v1` with explicit schemas.
+- Consistent naming, status codes, pagination, filtering and error envelopes.
+- Public tracking and signing links use unguessable tokens, never sequential IDs.
+- `409` for state conflicts, `422` for validation, `401`/`403` distinguished.
+- `Idempotency-Key` on the mutating endpoints listed in the relevant spec.
+- No breaking change without a documented migration/deprecation plan; keep OpenAPI accurate.
+- UTC ISO 8601 instants in payloads; include the IANA timezone where business-day semantics matter.
+
+## 13. Security and privacy
+
+- Least privilege, deny by default, authorization enforced in use cases.
+- Argon2id for passwords. Hash OTP codes; store attempts, expiry and lockout state.
+- Secure, HttpOnly, `SameSite` cookies for browser sessions, with CSRF protection for cookie-based
+  mutations. Never put long-lived credentials in `localStorage`.
+- Rate-limit login, OTP request/verify, password reset, public tracking lookup and cheque actions.
+- Verify mobile ownership before a shopkeeper can sign or a driver can accept work.
+- Require driver KYC approval (licence, vehicle, insurance) before paid assignments.
+- Short-lived, single-use password-reset tokens.
+- Audited, minimized access to signatures, photos, cheque images, KYC documents and national IDs;
+  never expose raw storage keys.
+- Keep secrets out of source control, the frontend bundle and demo pages.
+- Audit privileged actions, delivery finalization, dispute decisions and every financial
+  transition.
+- Define retention, export and deletion, with an explicit carve-out for records under legal
+  retention.
+- The `standalone/` demo stores fabricated demo accounts in browser storage and is not an
+  authentication implementation. Never enter real credentials or personal data into it.
+- Do not claim legal compliance (GDPR, Iranian e-commerce law, e-signature law) without documented
+  legal and operational review.
+
+## 14. Database and migrations
+
+- SQLite is the default local database for fast tests; PostgreSQL is production and the only
+  authority for locking, exclusion constraints, partial indexes, JSON behavior and migration
+  validation.
+- SQLAlchemy 2.x and Alembic; deterministic, reviewed, reversible-where-practical migrations.
+- Test migrations from the previous released schema against PostgreSQL.
+- Avoid SQLite-specific SQL in application logic; isolate PostgreSQL features behind
+  repositories/migrations and document them.
+- Never use SQLite in production.
+- Use `BIGINT` for money and quantities, `TIMESTAMPTZ` for instants, check constraints for status
+  values and non-negative amounts.
+
+## 15. Integrations and side effects
+
+- SMS/OTP, bank cheque inquiry, maps/geocoding and object storage sit behind adapter interfaces.
+- Use an outbox for SMS, reminders and bank jobs; never send before the transaction commits.
+- Webhook handlers are authenticated, idempotent and replay-safe.
+- Store external references and sync status. Retry transient failures with bounded exponential
+  backoff; route exhausted failures to a reviewable state.
+- Never treat a bank inquiry or an SMS delivery report as authoritative for internal financial
+  state.
+
+## 16. Observability and operations
+
+- Structured logs with request/correlation IDs; redact signatures, OTPs, national IDs, cheque
+  images and bank data.
+- Health and readiness endpoints that leak nothing internal.
+- Metrics for: stops stuck past SLA, delivery-proof failures, OTP failure rate, assignment
+  conflicts, overdue stops, cheque due in 3/1 days, bounce rate, reminder delivery failures,
+  allocation conflicts and outbox lag.
+- Backups, restore drills, migration procedures and an incident runbook before production.
+- Do not add monitoring infrastructure without a concrete operational requirement.
+
+## 17. Code quality
+
+- Follow the repository's formatter, linter and type-checker configuration.
+- Clear names, small functions, one responsibility.
+- No broad exception catches; translate known exceptions at boundaries.
+- Never suppress a failing test or weaken an assertion to get a green build.
+- Do not add dependencies without justification and a maintenance/security check; record material
+  choices in an ADR.
+- Remove dead code and unused dependencies introduced by your change.
+- No TODO comments as a substitute for required work; deferrals become tracked tasks.
+
+## 18. Required workflow for every task
+
+Before editing:
+
+- Inspect the repo structure, relevant modules, tests and docs.
+- Read the linked SPEC, PLAN and ADRs.
+- Confirm the task is approved and unblocked.
+- State assumptions and the likely files to change.
+
+During work:
+
+- Follow TDD.
+- Keep changes scoped.
+- Update tests, schemas, migrations, docs and examples together.
+- Never fabricate command output or claim tests ran when they did not.
+
+Before completion:
+
+- Run formatter, linter and type checks.
+- Run focused tests, then the relevant suite; run PostgreSQL integration/concurrency tests when
+  persistence, assignment or financial correctness is touched.
+- Review migration upgrade and rollback.
+- Check authorization, privacy, evidence integrity and financial implications.
+- Update `Task-List.md`, the feature `PLAN.md` and relevant docs.
+- Report exactly what changed, the commands actually run, results, limitations and follow-ups.
+
+## 19. Definition of Ready (DoR)
+
+A feature is Ready only when:
+
+- It has a `Task-List.md` entry with a unique ID and priority.
+- `SPEC.md` and `PLAN.md` exist and are reviewed.
+- User journey and acceptance criteria are testable.
+- Dependencies and non-goals are explicit.
+- Data, API, security, evidence and financial implications are identified.
+- Required ADRs exist, or the plan records why none is required.
+- Test strategy is defined, including PostgreSQL tests when relevant.
+
+## 20. Definition of Done (DoD)
+
+A feature is Done only when:
+
+- All acceptance criteria pass.
+- TDD evidence exists in the suite.
+- Relevant unit, integration and end-to-end tests pass; PostgreSQL tests pass where applicable.
+- Authorization, validation, error and edge cases are covered.
+- Evidence and financial invariants are protected by tests and database constraints.
+- Migrations and rollback notes are complete.
+- API docs and user-facing copy are updated.
+- Logs and metrics are adequate for operations.
+- No known critical security or data-integrity defect remains.
+- `Task-List.md` and `PLAN.md` are updated.
+- The agent provides an honest completion report.
+
+## 21. Agent communication protocol
+
+For each task report:
+
+1. Task ID and linked specification.
+2. Understanding of the expected behavior.
+3. Assumptions and open questions.
+4. Planned files/modules and tests.
+5. Implementation summary.
+6. Commands actually executed and their results.
+7. Migration/operational impact.
+8. Remaining risks and follow-up tasks.
+
+If asked to implement without its SPEC/PLAN, stop at the intake gate and create or request approval
+for those documents. Do not bypass this rule because the change looks small.
+
+## 22. Domain language and naming
+
+- Code, database identifiers and API fields are **English**; user-facing copy is **Persian**.
+- Use `docs/DOMAIN-GLOSSARY.md`. Do not invent synonyms in code:
+  `delivery_list` (not `route`), `stop` (not `order`), `shop` (not `customer`),
+  `shopkeeper` (not `recipient`), `wholesale_owner` (not `merchant` or `shipper`),
+  `driver` (not `carrier`), `delivery_proof` (not `receipt` for the evidence entity),
+  `cheque` (British spelling, everywhere).
+- Tracking codes, delivery codes and cheque serials are never authorization tokens.
+
+## 23. تست‌های End-to-End (End-to-End Tests)
+
+تست‌های End-to-End (سرتاسری) پروژه «بارینو» با ابزار **Playwright** (`@playwright/test`) نوشته شده‌اند و در مسیر `tests/e2e/` نگهداری می‌شوند.
+
+### ساختار و پوشش تست‌ها
+
+- **`tests/e2e/auth-and-navigation.spec.ts`**: تست جریان‌های پیاده‌سازی‌شده فعلی روی `standalone/` شامل صفحه ورود (`login.html`)، ثبت‌نام سه‌نقشی و تأیید OTP (`register.html`)، پرکردن حساب‌های نمایشی، قفل امنیتی پس از ۵ تلاش ناموفق، محافظ نشست داشبورد (`dashboard.html`)، خروج امن، چیدمان راست‌به‌چپ (RTL) و اسکرول صحیح در ابعاد دسکتاپ و موبایل.
+- **`tests/e2e/wholesale-owner-journey.spec.ts`**: پوشش سفر کاربری صاحب عمده‌فروشی (`WHOLESALE_OWNER`)؛ شامل جریان فعلی ورود تا داشبورد و سناریوهای TDD آماده برای فاز عملیاتی (ساخت لیست توزیع، جستجو و فیلتر، اسکرول لیست‌ها، مشاهده مدرک تحویل، ثبت و تغییر وضعیت چک).
+- **`tests/e2e/driver-journey.spec.ts`**: پوشش سفر کاربری راننده (`DRIVER`)؛ شامل جریان فعلی ورود تا داشبورد و سناریوهای TDD آماده برای فاز عملیاتی (مشاهده و جستجوی لیست بارها، اسکرول لیست، کلیک روی بار و باز شدن فرم و بوم امضای دیجیتال، وارد کردن OTP مغازه‌دار و اصلاح تعداد).
+- **`tests/e2e/shopkeeper-journey.spec.ts`**: پوشش سفر کاربری مغازه‌دار (`SHOPKEEPER`)؛ شامل جریان فعلی ورود تا داشبورد و سناریوهای TDD آماده برای فاز عملیاتی (مشاهده بارهای در راه، جستجو و اسکرول، تأیید تحویل با OTP و امضا، دانلود رسید و مشاهده وضعیت چک‌ها).
+
+### اصول و نحوه اجرا
+
+- برای اجرای تست‌ها، سرور محلی باید روی پورت `3000` در حال اجرا باشد (یا از تنظیم `webServer` در `playwright.config.ts` استفاده شود) و مرورگر Chromium از طریق `npx playwright install chromium` نصب شده باشد:
+  - اجرای همه تست‌ها: `npm run test:e2e` یا `npx playwright test`
+  - اجرای یک فایل مشخص: `npx playwright test agentic-scheduling-blueprint/tests/e2e/driver-journey.spec.ts`
+- مطابق اصل TDD در بخش ۵ (`Red → Green → Refactor`)، تست‌هایی که مربوط به قابلیت‌های آتی تعریف‌شده در `docs/SRS.md` و `Task-List.md` (`BF-05` تا `BF-26`) هستند و هنوز رابط کاربری آن‌ها ساخته نشده، با `test.fixme(...)` علامت‌گذاری شده‌اند تا به‌عنوان قرارداد قابل اجرا باقی بمانند و پس از پیاده‌سازی هر فیچر فعال شوند. هیچ تستی با ادعای ساختگی سبز نمی‌شود.
+
