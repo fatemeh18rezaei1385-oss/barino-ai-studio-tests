@@ -593,11 +593,33 @@
     return []
   }
 
+  function visibleShopsForUser(store, user) {
+    var allShops = store.shops || []
+    if (user.accountType === 'WHOLESALE_OWNER') return allShops
+    if (user.accountType === 'DRIVER') {
+      var dists = visibleDistributionsForUser(store, user)
+      var shopIds = {}
+      dists.forEach(function (d) {
+        if (d.shopId) shopIds[d.shopId] = true
+      })
+      var matched = allShops.filter(function (s) {
+        return shopIds[s.id]
+      })
+      return matched.length ? matched : allShops
+    }
+    var shopMobile = normalizeMobile(user.mobile)
+    var own = allShops.filter(function (s) {
+      return normalizeMobile(s.mobile) === shopMobile
+    })
+    return own.length ? own : allShops.slice(0, 1)
+  }
+
   function tabsForRole(role) {
     if (role === 'WHOLESALE_OWNER') {
       return [
         { id: 'owner-distributions', label: 'لیست توزیع روزانه' },
         { id: 'owner-drivers', label: 'رانندگان و تخصیص' },
+        { id: 'shared-shops', label: 'مغازه‌ها' },
         { id: 'owner-cheques', label: 'چک‌ها و سررسید' },
         { id: 'shared-reports', label: 'گزارش روزانه و ماهانه' },
       ]
@@ -606,12 +628,14 @@
       return [
         { id: 'driver-route', label: 'مسیر و سفارش‌های امروز' },
         { id: 'driver-delivery', label: 'ثبت تحویل و امضا' },
+        { id: 'shared-shops', label: 'مغازه‌ها' },
         { id: 'shared-reports', label: 'گزارش عملکرد من' },
       ]
     }
     return [
       { id: 'shopkeeper-deliveries', label: 'بارهای در راه و تحویلی' },
       { id: 'shopkeeper-cheques', label: 'چک‌های من' },
+      { id: 'shared-shops', label: 'پروفایل فروشگاه' },
       { id: 'shared-reports', label: 'گزارش خرید و اختلاف‌ها' },
     ]
   }
@@ -681,27 +705,54 @@
     })
 
     var logout = $('#logout')
+    function performLogout() {
+      clearSession()
+      window.location.replace('login.html')
+    }
     if (logout) {
-      logout.addEventListener('click', function () {
-        clearSession()
-        window.location.replace('login.html')
-      })
+      logout.addEventListener('click', performLogout)
+    }
+
+    // Populate sidebar user card & role-specific menu visibility
+    var sbUserName = $('#sidebar-user-name')
+    if (sbUserName) sbUserName.textContent = name
+    var sbUserMobile = $('#sidebar-user-mobile')
+    if (sbUserMobile) sbUserMobile.textContent = toFaDigits(user.mobile)
+    var sbAvatar = $('#sidebar-avatar')
+    if (sbAvatar) sbAvatar.textContent = name.trim().charAt(0) || 'ب'
+    var sbRoleLabel = $('#sidebar-role-label')
+    if (sbRoleLabel) sbRoleLabel.textContent = ROLE_LABELS[user.accountType] || 'کاربر بارینو'
+    var sbLogoutBtn = $('#sidebar-logout-btn')
+    if (sbLogoutBtn) sbLogoutBtn.addEventListener('click', performLogout)
+    var sbChequesItem = $('#sidebar-item-cheques')
+    if (sbChequesItem) sbChequesItem.hidden = user.accountType === 'DRIVER'
+
+    var initialCollapsed = false
+    try {
+      initialCollapsed = window.localStorage.getItem('barino.ui.sidebarCollapsed') === '1'
+    } catch (e) {
+      initialCollapsed = false
     }
 
     // Application state
     var roleTabs = tabsForRole(user.accountType)
     var state = {
       activeTab: roleTabs[0].id,
+      activeSidebarKey: 'overview',
+      sidebarCollapsed: initialCollapsed,
+      sidebarMobileOpen: false,
       globalQuery: '',
       listSearch: '',
       listFilter: 'ALL',
       chequeSearch: '',
       chequeFilter: 'ALL',
       driverSearch: '',
+      shopSearch: '',
       reportPeriod: 'DAILY',
       selectedDistId: null,
       selectedChequeId: null,
       selectedDriverId: null,
+      selectedShopId: null,
       showNewDistForm: false,
       showNewChequeForm: false,
       draftItems: [],
@@ -720,7 +771,14 @@
     var initialCheques = visibleChequesForUser(store, user)
     if (initialCheques.length) state.selectedChequeId = initialCheques[0].id
     if (store.drivers && store.drivers.length) state.selectedDriverId = store.drivers[0].id
+    var initialShops = visibleShopsForUser(store, user)
+    if (initialShops.length) state.selectedShopId = initialShops[0].id
 
+    var dashShell = $('#dash-shell')
+    var sidebarToggleBtn = $('#sidebar-toggle')
+    var mobileSidebarOpenBtn = $('#mobile-sidebar-open')
+    var sidebarMobileCloseBtn = $('#sidebar-mobile-close')
+    var sidebarBackdrop = $('#sidebar-backdrop')
     var alertBox = $('#workspace-alert')
     var tabsNav = $('#workspace-tabs')
     var primaryEl = $('#workspace-primary')
@@ -773,7 +831,10 @@
 
     function selectDistribution(id, targetTab) {
       state.selectedDistId = id
-      if (targetTab) state.activeTab = targetTab
+      if (targetTab) {
+        state.activeTab = targetTab
+        state.activeSidebarKey = sidebarKeyForTab(targetTab)
+      }
       var stop = (store.distributions || []).filter(function (d) {
         return d.id === id
       })[0]
@@ -915,11 +976,13 @@
           } else if (kind === 'DRIVER') {
             state.selectedDriverId = id
             state.activeTab = 'owner-drivers'
+            state.activeSidebarKey = sidebarKeyForTab(state.activeTab)
             renderAll()
             if (detailEl) detailEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
           } else if (kind === 'CHEQUE') {
             state.selectedChequeId = id
             state.activeTab = user.accountType === 'WHOLESALE_OWNER' ? 'owner-cheques' : 'shopkeeper-cheques'
+            state.activeSidebarKey = sidebarKeyForTab(state.activeTab)
             renderAll()
             if (detailEl) detailEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
           }
@@ -950,9 +1013,213 @@
         var target = anchor.getAttribute('data-open-tab')
         if (!target) return
         state.activeTab = target
+        state.activeSidebarKey = sidebarKeyForTab(target)
         renderAll()
         var panel = $('#workspace-panel')
         if (panel && panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      })
+    })
+
+    /* ----------------------------------------------------- sidebar & drawer UI */
+
+    function sidebarKeyForTab(tabId) {
+      if (tabId === 'owner-distributions') return 'distributions'
+      if (tabId === 'owner-drivers') return 'route'
+      if (tabId === 'owner-cheques' || tabId === 'shopkeeper-cheques') return 'cheques'
+      if (tabId === 'driver-route') return state.listFilter === 'OPEN' ? 'route' : 'distributions'
+      if (tabId === 'driver-delivery') return 'delivery'
+      if (tabId === 'shopkeeper-deliveries') {
+        if (state.listFilter === 'INCOMING') return 'route'
+        if (state.listFilter === 'DONE') return 'delivery'
+        return 'distributions'
+      }
+      if (tabId === 'shared-shops') return 'shops'
+      if (tabId === 'shared-reports') return 'reports'
+      return 'overview'
+    }
+
+    function applySidebarShellClasses() {
+      if (dashShell) {
+        dashShell.classList.toggle('is-collapsed', Boolean(state.sidebarCollapsed))
+        dashShell.classList.toggle('is-mobile-open', Boolean(state.sidebarMobileOpen))
+      }
+      if (sidebarToggleBtn) {
+        sidebarToggleBtn.setAttribute('aria-expanded', state.sidebarCollapsed ? 'false' : 'true')
+        sidebarToggleBtn.setAttribute(
+          'aria-label',
+          state.sidebarCollapsed ? 'بازکردن منوی کناری' : 'جمع‌کردن منوی کناری'
+        )
+      }
+      if (mobileSidebarOpenBtn) {
+        mobileSidebarOpenBtn.setAttribute('aria-expanded', state.sidebarMobileOpen ? 'true' : 'false')
+      }
+      if (sidebarBackdrop) {
+        sidebarBackdrop.hidden = !state.sidebarMobileOpen
+      }
+    }
+
+    function closeMobileDrawer() {
+      if (!state.sidebarMobileOpen) return
+      state.sidebarMobileOpen = false
+      applySidebarShellClasses()
+    }
+
+    if (sidebarToggleBtn) {
+      sidebarToggleBtn.addEventListener('click', function () {
+        state.sidebarCollapsed = !state.sidebarCollapsed
+        try {
+          window.localStorage.setItem('barino.ui.sidebarCollapsed', state.sidebarCollapsed ? '1' : '0')
+        } catch (e) {
+          /* ignore */
+        }
+        applySidebarShellClasses()
+      })
+    }
+
+    if (mobileSidebarOpenBtn) {
+      mobileSidebarOpenBtn.addEventListener('click', function () {
+        state.sidebarMobileOpen = true
+        applySidebarShellClasses()
+      })
+    }
+
+    if (sidebarMobileCloseBtn) {
+      sidebarMobileCloseBtn.addEventListener('click', closeMobileDrawer)
+    }
+
+    if (sidebarBackdrop) {
+      sidebarBackdrop.addEventListener('click', closeMobileDrawer)
+    }
+
+    function syncSidebarIndicators() {
+      var dists = visibleDistributionsForUser(store, user)
+      var cheques = visibleChequesForUser(store, user)
+      var shops = visibleShopsForUser(store, user)
+
+      var distBadge = $('#sidebar-badge-dist')
+      if (distBadge) distBadge.textContent = toFaDigits(dists.length)
+
+      var routeBadge = $('#sidebar-badge-route')
+      if (routeBadge) {
+        var routeCount =
+          user.accountType === 'WHOLESALE_OWNER'
+            ? (store.drivers || []).length
+            : dists.filter(function (d) {
+                return d.status !== 'DELIVERED' && d.status !== 'DELIVERED_WITH_DISCREPANCY'
+              }).length
+        routeBadge.textContent = toFaDigits(routeCount)
+      }
+
+      var shopsBadge = $('#sidebar-badge-shops')
+      if (shopsBadge) shopsBadge.textContent = toFaDigits(shops.length)
+
+      var chequesBadge = $('#sidebar-badge-cheques')
+      if (chequesBadge) chequesBadge.textContent = toFaDigits(cheques.length)
+
+      var activeKey = state.activeSidebarKey || sidebarKeyForTab(state.activeTab)
+      $$('[data-sidebar-item]').forEach(function (btn) {
+        var isCurr = btn.getAttribute('data-sidebar-item') === activeKey
+        btn.classList.toggle('is-active', isCurr)
+        if (isCurr) btn.setAttribute('aria-current', 'page')
+        else btn.removeAttribute('aria-current')
+      })
+
+      var titleMap = {
+        overview: 'نمای کلی',
+        'owner-distributions': 'لیست توزیع روزانه',
+        'owner-drivers': 'رانندگان و مسیرها',
+        'owner-cheques': 'چک‌ها و سررسید',
+        'driver-route': 'مسیر و سفارش‌های امروز',
+        'driver-delivery': 'ثبت تحویل و امضا',
+        'shopkeeper-deliveries': 'بارهای در راه و تحویلی',
+        'shopkeeper-cheques': 'چک‌های من',
+        'shared-shops': user.accountType === 'SHOPKEEPER' ? 'پروفایل فروشگاه' : 'مغازه‌ها',
+        'shared-reports': 'گزارش روزانه و ماهانه',
+      }
+      var crumbTitle = $('#topbar-section-title')
+      if (crumbTitle) {
+        crumbTitle.textContent =
+          activeKey === 'overview' ? 'نمای کلی' : titleMap[state.activeTab] || 'داشبورد'
+      }
+    }
+
+    function handleSidebarNavigation(key) {
+      hideNotice()
+      state.activeSidebarKey = key
+      closeMobileDrawer()
+
+      if (key === 'overview') {
+        state.listFilter = 'ALL'
+        state.activeTab = roleTabs[0].id
+        renderAll()
+        var heroEl = $('#dash-hero')
+        if (heroEl && heroEl.scrollIntoView) heroEl.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        return
+      }
+
+      if (key === 'distributions') {
+        state.listFilter = 'ALL'
+        state.activeTab =
+          user.accountType === 'WHOLESALE_OWNER'
+            ? 'owner-distributions'
+            : user.accountType === 'DRIVER'
+              ? 'driver-route'
+              : 'shopkeeper-deliveries'
+      } else if (key === 'route') {
+        if (user.accountType === 'WHOLESALE_OWNER') {
+          state.activeTab = 'owner-drivers'
+        } else if (user.accountType === 'DRIVER') {
+          state.activeTab = 'driver-route'
+          state.listFilter = 'OPEN'
+        } else {
+          state.activeTab = 'shopkeeper-deliveries'
+          state.listFilter = 'INCOMING'
+        }
+      } else if (key === 'delivery') {
+        var visibleDists = visibleDistributionsForUser(store, user)
+        if (user.accountType === 'DRIVER') {
+          state.activeTab = 'driver-delivery'
+          state.listFilter = 'ALL'
+          var firstPending = visibleDists.filter(function (d) {
+            return d.status !== 'DELIVERED' && d.status !== 'DELIVERED_WITH_DISCREPANCY'
+          })[0]
+          if (firstPending) {
+            state.selectedDistId = firstPending.id
+            resetDeliveryDraftForStop(firstPending)
+          }
+        } else if (user.accountType === 'WHOLESALE_OWNER') {
+          state.activeTab = 'owner-distributions'
+          var withProof = visibleDists.filter(function (d) {
+            return Boolean(d.proof)
+          })[0]
+          if (withProof) state.selectedDistId = withProof.id
+        } else {
+          state.activeTab = 'shopkeeper-deliveries'
+          state.listFilter = 'DONE'
+          var doneShopStop = visibleDists.filter(function (d) {
+            return Boolean(d.proof)
+          })[0]
+          if (doneShopStop) state.selectedDistId = doneShopStop.id
+        }
+      } else if (key === 'shops') {
+        state.activeTab = 'shared-shops'
+      } else if (key === 'cheques') {
+        if (user.accountType === 'DRIVER') return
+        state.activeTab = user.accountType === 'WHOLESALE_OWNER' ? 'owner-cheques' : 'shopkeeper-cheques'
+      } else if (key === 'reports') {
+        state.activeTab = 'shared-reports'
+        state.reportPeriod = 'DAILY'
+      }
+
+      renderAll()
+      var panel = $('#workspace-panel')
+      if (panel && panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+
+    $$('[data-sidebar-item]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var key = btn.getAttribute('data-sidebar-item')
+        if (key) handleSidebarNavigation(key)
       })
     })
 
@@ -978,6 +1245,7 @@
       $$('.workspace-tab', tabsNav).forEach(function (btn) {
         btn.addEventListener('click', function () {
           state.activeTab = btn.getAttribute('data-tab-id')
+          state.activeSidebarKey = sidebarKeyForTab(state.activeTab)
           hideNotice()
           renderAll()
         })
@@ -2377,9 +2645,9 @@
           statusBadgeHtml(stop.status) +
           '</div>' +
           '<p class="alert alert--success" style="margin:0">تحویل با موفقیت ثبت شد و مدرک تحویل قفل گردید.</p>' +
-          '<table class="item-table"><thead><tr><th>کالا</th><th>درخواستی</th><th>تحویلی واقعی</th><th>اختلاف</th></tr></thead><tbody>' +
+          '<div class="table-scroll"><table class="item-table"><thead><tr><th>کالا</th><th>درخواستی</th><th>تحویلی واقعی</th><th>اختلاف</th></tr></thead><tbody>' +
           doneRows +
-          '</tbody></table>' +
+          '</tbody></table></div>' +
           (stop.discrepancyReason
             ? '<div class="discrepancy-box"><strong>اختلاف ثبت‌شده: ' +
               escapeHtml(stop.discrepancyReason) +
@@ -2478,9 +2746,9 @@
         '<button type="button" class="btn btn--warn btn--sm" id="btn-mark-delay">ثبت تأخیر</button>' +
         '</div></div>' +
         '<div class="detail-section"><h4>۲. ثبت مقدار واقعی تحویل و اختلاف</h4>' +
-        '<table class="item-table"><thead><tr><th>کالا</th><th>درخواستی</th><th>مقدار واقعی تحویل</th><th>اختلاف</th></tr></thead><tbody>' +
+        '<div class="table-scroll"><table class="item-table"><thead><tr><th>کالا</th><th>درخواستی</th><th>مقدار واقعی تحویل</th><th>اختلاف</th></tr></thead><tbody>' +
         qtyRows +
-        '</tbody></table>' +
+        '</tbody></table></div>' +
         discrepancyBlock +
         '</div>' +
         '<div class="detail-section"><h4>۳. عکس بار و عکس رسید</h4>' +
@@ -3208,7 +3476,165 @@
       }
     }
 
+    /* ---------------------------------------------------- SHARED: Shops View */
+
+    function renderShopsView() {
+      layoutEl.classList.remove('is-full')
+      detailEl.hidden = false
+
+      var shops = visibleShopsForUser(store, user)
+      var q = normalizeSearch(state.shopSearch)
+      var filtered = shops.filter(function (s) {
+        if (!q) return true
+        return normalizeSearch([s.name, s.ownerName, s.mobile, s.address].join(' ')).indexOf(q) !== -1
+      })
+
+      if (!filtered.some(function (s) { return s.id === state.selectedShopId }) && filtered.length) {
+        state.selectedShopId = filtered[0].id
+      }
+
+      var allDists = visibleDistributionsForUser(store, user)
+
+      primaryEl.innerHTML =
+        '<div class="panel-card">' +
+        '<div class="panel-head-row"><div><h2>' +
+        (user.accountType === 'SHOPKEEPER' ? 'پروفایل فروشگاه من' : 'دفتر مغازه‌ها') +
+        '</h2><p class="panel-sub">مشاهده اطلاعات تماس، نشانی و سابقه سفارش‌های هر مغازه</p></div></div>' +
+        '<input type="search" id="shop-directory-search" class="field-control" aria-label="جستجوی مغازه" placeholder="جستجوی نام مغازه، مالک، موبایل یا نشانی…" value="' +
+        escapeHtml(state.shopSearch) +
+        '" />' +
+        '<div class="data-list" data-testid="shops-directory-list">' +
+        (filtered.length
+          ? filtered
+              .map(function (s) {
+                var shopDists = allDists.filter(function (d) {
+                  return d.shopId === s.id || normalizeMobile(d.shopMobile) === normalizeMobile(s.mobile)
+                })
+                var selectedCls = s.id === state.selectedShopId ? ' is-selected' : ''
+                return (
+                  '<button type="button" class="data-row' +
+                  selectedCls +
+                  '" data-select-shop="' +
+                  escapeHtml(s.id) +
+                  '">' +
+                  '<div class="data-row-top"><strong>' +
+                  escapeHtml(s.name) +
+                  '</strong><span class="status-badge status-badge--assigned">' +
+                  toFaDigits(shopDists.length) +
+                  ' سفارش</span></div>' +
+                  '<div class="data-row-meta"><span>مسئول: ' +
+                  escapeHtml(s.ownerName) +
+                  '</span><span dir="ltr">' +
+                  toFaDigits(s.mobile) +
+                  '</span></div></button>'
+                )
+              })
+              .join('')
+          : '<div class="empty-state"><span>مغازه‌ای با این جستجو پیدا نشد.</span></div>') +
+        '</div></div>'
+
+      var searchEl = $('#shop-directory-search', primaryEl)
+      if (searchEl) {
+        searchEl.addEventListener('input', function () {
+          state.shopSearch = searchEl.value
+          renderShopsView()
+          var fresh = $('#shop-directory-search', primaryEl)
+          if (fresh) {
+            fresh.focus()
+            fresh.setSelectionRange(fresh.value.length, fresh.value.length)
+          }
+        })
+      }
+
+      $$('[data-select-shop]', primaryEl).forEach(function (row) {
+        row.addEventListener('click', function () {
+          state.selectedShopId = row.getAttribute('data-select-shop')
+          renderShopsView()
+        })
+      })
+
+      var shop = shops.filter(function (s) {
+        return s.id === state.selectedShopId
+      })[0]
+      if (!shop) {
+        detailEl.innerHTML =
+          '<div class="panel-card"><div class="empty-state"><span>یک مغازه را انتخاب کنید.</span></div></div>'
+        return
+      }
+
+      var shopOrders = allDists.filter(function (d) {
+        return d.shopId === shop.id || normalizeMobile(d.shopMobile) === normalizeMobile(shop.mobile)
+      })
+
+      detailEl.innerHTML =
+        '<div class="panel-card" data-testid="shop-detail-panel">' +
+        '<div class="panel-head-row"><div><h3>' +
+        escapeHtml(shop.name) +
+        '</h3><p class="panel-sub">' +
+        escapeHtml(shop.address) +
+        '</p></div></div>' +
+        '<div class="kpi-strip">' +
+        '<div class="kpi-box"><span>نام مسئول</span><strong>' +
+        escapeHtml(shop.ownerName) +
+        '</strong></div>' +
+        '<div class="kpi-box"><span>شماره تماس</span><strong dir="ltr">' +
+        toFaDigits(shop.mobile) +
+        '</strong></div></div>' +
+        (user.accountType === 'WHOLESALE_OWNER'
+          ? '<div class="action-row"><button type="button" class="btn btn--primary btn--sm" id="btn-shop-create-dist">ثبت لیست توزیع برای این مغازه</button></div>'
+          : '') +
+        '<div class="detail-section"><h4>سفارش‌ها و تحویل‌های این مغازه (' +
+        toFaDigits(shopOrders.length) +
+        ')</h4>' +
+        (shopOrders.length
+          ? shopOrders
+              .map(function (st) {
+                return (
+                  '<button type="button" class="data-row" data-shop-jump-dist="' +
+                  escapeHtml(st.id) +
+                  '"><div class="data-row-top"><strong>' +
+                  escapeHtml(st.code) +
+                  '</strong>' +
+                  statusBadgeHtml(st.status) +
+                  '</div><div class="data-row-meta"><span>راننده: ' +
+                  escapeHtml(st.driverName || 'تخصیص‌نشده') +
+                  '</span><span>' +
+                  escapeHtml(st.dateJalali) +
+                  '</span></div></button>'
+                )
+              })
+              .join('')
+          : '<p class="panel-sub">هنوز سفارشی برای این مغازه ثبت نشده است.</p>') +
+        '</div></div>'
+
+      var createBtn = $('#btn-shop-create-dist', detailEl)
+      if (createBtn) {
+        createBtn.addEventListener('click', function () {
+          state.activeTab = 'owner-distributions'
+          state.activeSidebarKey = 'distributions'
+          state.showNewDistForm = true
+          state.distDraft.shopName = shop.name
+          renderAll()
+        })
+      }
+
+      $$('[data-shop-jump-dist]', detailEl).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var targetTab =
+            user.accountType === 'WHOLESALE_OWNER'
+              ? 'owner-distributions'
+              : user.accountType === 'DRIVER'
+                ? 'driver-route'
+                : 'shopkeeper-deliveries'
+          state.activeSidebarKey = sidebarKeyForTab(targetTab)
+          selectDistribution(btn.getAttribute('data-shop-jump-dist'), targetTab)
+        })
+      })
+    }
+
     function renderAll() {
+      applySidebarShellClasses()
+      syncSidebarIndicators()
       renderTabs()
       renderGlobalSearchResults()
 
@@ -3218,6 +3644,7 @@
       else if (state.activeTab === 'driver-route' || state.activeTab === 'driver-delivery') renderDriverWorkspace()
       else if (state.activeTab === 'shopkeeper-deliveries') renderShopkeeperDeliveries()
       else if (state.activeTab === 'shopkeeper-cheques') renderShopkeeperCheques()
+      else if (state.activeTab === 'shared-shops') renderShopsView()
       else renderReports()
     }
 

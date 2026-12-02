@@ -31,6 +31,7 @@ test.describe('سفر کاربر — مغازه‌دار (Shopkeeper User Journe
 
   test('مسیر عملیاتی کامل (BF-14/BF-16/BF-18/BF-24/FR-36): جستجو، جزئیات بار، دانلود رسید و تأیید چک‌ها', async ({
     page,
+    isMobile,
   }) => {
     await loginWithDemoRole(page, 'SHOPKEEPER')
 
@@ -64,6 +65,14 @@ test.describe('سفر کاربر — مغازه‌دار (Shopkeeper User Journe
     await chequesList.locator('[data-select-shop-cheque="chq_55667788"]').click()
     await page.locator('#btn-confirm-cheque-handover').click()
     await expect(page.locator('#detail-panel')).toContainText('تحویل چک توسط شما تأیید شده است')
+
+    // ۴. بررسی پنل کناری سرمه‌ای سمت راست (مغازه‌ها و چک‌ها)
+    if (isMobile) {
+      await page.locator('#mobile-sidebar-open').click()
+    }
+    await expect(page.locator('#sidebar-item-cheques')).toBeVisible()
+    await page.locator('[data-sidebar-item="shops"]').click()
+    await expect(page.getByTestId('shops-directory-list')).toBeVisible()
     await assertRtlAndScrollBehavior(page)
   })
 

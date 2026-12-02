@@ -42,6 +42,7 @@ test.describe('سفر کاربر — صاحب عمده‌فروشی (Wholesale O
 
   test('مسیر عملیاتی کامل (BF-05/BF-10/BF-20/FR-36): ساخت لیست توزیع، تخصیص خودکار، جستجو، چک و گزارش', async ({
     page,
+    isMobile,
   }) => {
     await loginWithDemoRole(page, 'WHOLESALE_OWNER')
 
@@ -84,6 +85,15 @@ test.describe('سفر کاربر — صاحب عمده‌فروشی (Wholesale O
     await page.locator('[data-report-period="MONTHLY"]').click()
     await expect(page.locator('#workspace-primary')).toContainText('گزارش روزانه و ماهانه')
     await expect(page.locator('#btn-download-csv')).toBeVisible()
+
+    // ۵. بررسی پنل کناری سرمه‌ای سمت راست (مغازه‌ها و چک‌ها)
+    if (isMobile) {
+      await page.locator('#mobile-sidebar-open').click()
+    }
+    await expect(page.locator('#sidebar-item-cheques')).toBeVisible()
+    await page.locator('[data-sidebar-item="shops"]').click()
+    await expect(page.getByTestId('shops-directory-list')).toBeVisible()
+    await expect(page.getByTestId('shop-detail-panel')).toBeVisible()
     await assertRtlAndScrollBehavior(page)
   })
 })

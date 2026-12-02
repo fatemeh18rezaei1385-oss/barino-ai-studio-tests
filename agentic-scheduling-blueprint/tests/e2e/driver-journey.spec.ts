@@ -103,4 +103,88 @@ test.describe('سفر کاربر — راننده (Driver User Journey)', () => 
     await expect(page.locator('#btn-driver-download-receipt')).toBeVisible()
     await assertRtlAndScrollBehavior(page)
   })
+
+  test('پنل کناری سرمه‌ای سمت راست: پیش‌فرض باز، جمع‌وبازشدن در دسکتاپ، منوی کشویی موبایل و عملکرد واقعی تمام گزینه‌ها', async ({
+    page,
+    isMobile,
+  }) => {
+    await loginWithDemoRole(page, 'DRIVER')
+
+    const sidebar = page.locator('#dash-sidebar')
+    const shell = page.locator('#dash-shell')
+
+    if (!isMobile) {
+      // در دسکتاپ پنل پیش‌فرض باز است و در سمت راست قرار دارد
+      await expect(sidebar).toBeVisible()
+      await expect(shell).not.toHaveClass(/is-collapsed/)
+      const expandedBox = await sidebar.boundingBox()
+      expect(expandedBox).not.toBeNull()
+      if (expandedBox) {
+        expect(expandedBox.x).toBeGreaterThan(800)
+        expect(expandedBox.width).toBeGreaterThan(220)
+      }
+
+      // جمع‌کردن پنل به نوار باریک آیکون و بازگرداندن به حالت باز
+      await page.locator('#sidebar-toggle').click()
+      await expect(shell).toHaveClass(/is-collapsed/)
+      await expect(page.locator('#sidebar-toggle')).toHaveAttribute('aria-expanded', 'false')
+      await expect
+        .poll(async () => (await sidebar.boundingBox())?.width ?? 999)
+        .toBeLessThan(100)
+
+      await page.locator('#sidebar-toggle').click()
+      await expect(shell).not.toHaveClass(/is-collapsed/)
+      await expect(page.locator('#sidebar-toggle')).toHaveAttribute('aria-expanded', 'true')
+      await expect
+        .poll(async () => (await sidebar.boundingBox())?.width ?? 0)
+        .toBeGreaterThan(220)
+    } else {
+      // در موبایل دکمه همبرگری منوی کشویی را باز و بسته می‌کند
+      await expect(page.locator('#mobile-sidebar-open')).toBeVisible()
+      await page.locator('#mobile-sidebar-open').click()
+      await expect(shell).toHaveClass(/is-mobile-open/)
+      await expect(sidebar).toBeVisible()
+      await page.locator('#sidebar-mobile-close').click()
+      await expect(shell).not.toHaveClass(/is-mobile-open/)
+    }
+
+    // بررسی پنهان‌بودن چک‌ها برای راننده (نبود دکمه نمایشی بدون عملکرد)
+    await expect(page.locator('#sidebar-item-cheques')).toBeHidden()
+
+    const openMenuIfMobile = async () => {
+      if (isMobile) {
+        await page.locator('#mobile-sidebar-open').click()
+      }
+    }
+
+    // آزمایش کارکرد واقعی تمام گزینه‌های منوی کناری راننده
+    await openMenuIfMobile()
+    await sidebar.locator('[data-sidebar-item="distributions"]').click()
+    await expect(page.locator('#workspace-primary')).toContainText('مسیر و سفارش‌های امروز')
+
+    await openMenuIfMobile()
+    await sidebar.locator('[data-sidebar-item="route"]').click()
+    await expect(page.locator('#workspace-primary')).toContainText('مسیر و سفارش‌های امروز')
+
+    await openMenuIfMobile()
+    await sidebar.locator('[data-sidebar-item="delivery"]').click()
+    await expect(page.locator('#workspace-primary')).toContainText('ثبت تحویل و امضای مغازه‌دار')
+    await expect(page.getByTestId('signature-canvas')).toBeVisible()
+
+    await openMenuIfMobile()
+    await sidebar.locator('[data-sidebar-item="shops"]').click()
+    await expect(page.getByTestId('shops-directory-list')).toBeVisible()
+    await expect(page.getByTestId('shop-detail-panel')).toBeVisible()
+
+    await openMenuIfMobile()
+    await sidebar.locator('[data-sidebar-item="reports"]').click()
+    await expect(page.locator('#workspace-primary')).toContainText('گزارش روزانه و ماهانه')
+
+    await openMenuIfMobile()
+    await sidebar.locator('[data-sidebar-item="overview"]').click()
+    await expect(page.locator('#topbar-section-title')).toContainText('نمای کلی')
+
+    await assertRtlAndScrollBehavior(page)
+  })
 })
+
