@@ -10,7 +10,7 @@ test.describe('سفر کاربر — مغازه‌دار (Shopkeeper User Journe
     })
   })
 
-  test('مسیر فعلی: ورود مغازه‌دار، مشاهده کارت‌های بارهای در راه و چک‌های من، اسکرول و خروج', async ({
+  test('ورود مغازه‌دار، مشاهده کارت‌های بارهای در راه و چک‌های من، اسکرول و خروج', async ({
     page,
   }) => {
     await loginWithDemoRole(page, 'SHOPKEEPER')
@@ -23,35 +23,96 @@ test.describe('سفر کاربر — مغازه‌دار (Shopkeeper User Journe
 
     await expect(page.locator('.dash-card[data-role="WHOLESALE_OWNER"]').first()).toBeHidden()
     await expect(page.locator('.dash-card[data-role="DRIVER"]').first()).toBeHidden()
+    await expect(page.locator('#workspace-panel')).toBeVisible()
 
     await page.locator('#logout').click()
     await page.waitForURL('**/login.html')
   })
 
-  test.fixme(
-    'مسیر عملیاتی کامل (BF-14/BF-16/BF-18/BF-24/FR-36): مشاهده و جستجوی بارهای در راه، اسکرول، امضای رسید، دانلود PDF و مشاهده چک‌ها',
-    async ({ page }) => {
-      await loginWithDemoRole(page, 'SHOPKEEPER')
+  test('مسیر عملیاتی کامل (BF-14/BF-16/BF-18/BF-24/FR-36): جستجو، جزئیات بار، دانلود رسید و تأیید چک‌ها', async ({
+    page,
+  }) => {
+    await loginWithDemoRole(page, 'SHOPKEEPER')
 
-      // ۱. مشاهده و جستجو در بارهای در راه
-      await page.getByRole('link', { name: /بارهای در راه/ }).click()
-      const searchInput = page.getByRole('searchbox', { name: /جستجوی سفارش یا عمده‌فروش/ })
-      await searchInput.fill('پخش محمدی')
+    // ۱. مشاهده و جستجو در بارهای در راه و تحویلی
+    await page.getByRole('link', { name: /بارهای در راه/ }).click()
+    const searchInput = page.getByRole('searchbox', { name: /جستجوی سفارش یا عمده‌فروش/ })
+    await searchInput.fill('پخش محمدی')
 
-      const incomingCard = page.getByTestId('incoming-shipment-card').first()
-      await incomingCard.scrollIntoViewIfNeeded()
-      await expect(incomingCard).toBeVisible()
-      await incomingCard.click()
+    const deliveredCard = page
+      .getByTestId('incoming-shipment-card')
+      .filter({ hasText: 'BRN-1405-105' })
+    await deliveredCard.scrollIntoViewIfNeeded()
+    await expect(deliveredCard).toBeVisible()
+    await deliveredCard.click()
 
-      // ۲. مشاهده رسید امضاشده و دانلود PDF
-      await expect(page.getByTestId('shipment-items-list')).toBeVisible()
-      const downloadBtn = page.getByRole('button', { name: /دانلود رسید/ })
-      await downloadBtn.scrollIntoViewIfNeeded()
-      await expect(downloadBtn).toBeVisible()
+    // ۲. مشاهده اقلام و امضای ثبت‌شده و دانلود رسید
+    const detailPanel = page.getByTestId('shipment-items-list')
+    await expect(detailPanel).toBeVisible()
+    await expect(detailPanel).toContainText('کارتن ماکارونی ۷۰۰ گرمی')
+    await expect(detailPanel.locator('.signature-preview-img')).toBeVisible()
+    const downloadBtn = page.getByRole('button', { name: /دانلود رسید/ })
+    await downloadBtn.scrollIntoViewIfNeeded()
+    await expect(downloadBtn).toBeVisible()
+    await downloadBtn.click()
+    await expect(page.locator('#workspace-alert')).toContainText('رسید دانلود شد')
 
-      // ۳. بررسی وضعیت چک‌ها
-      await page.getByRole('link', { name: /چک‌های من/ }).click()
-      await expect(page.getByTestId('shopkeeper-cheques-list')).toBeVisible()
+    // ۳. بررسی وضعیت چک‌ها و تأیید تحویل چک ثبت‌شده
+    await page.getByRole('link', { name: /چک‌های من/ }).click()
+    const chequesList = page.getByTestId('shopkeeper-cheques-list')
+    await expect(chequesList).toBeVisible()
+    await chequesList.locator('[data-select-shop-cheque="chq_55667788"]').click()
+    await page.locator('#btn-confirm-cheque-handover').click()
+    await expect(page.locator('#detail-panel')).toContainText('تحویل چک توسط شما تأیید شده است')
+    await assertRtlAndScrollBehavior(page)
+  })
+
+  test('چرخه کامل سه‌نقشی: ثبت سفارش توسط عمده‌فروش، تحویل با امضا توسط راننده و مشاهده رسید در پنل مغازه‌دار', async ({
+    page,
+  }) => {
+    // ۱. عمده‌فروش لیست توزیع جدید برای سوپرمارکت احمدی می‌سازد و به رضا کریمی می‌سپارد
+    await loginWithDemoRole(page, 'WHOLESALE_OWNER')
+    await page.getByRole('button', { name: /لیست توزیع جدید/ }).click()
+    await page.getByRole('option', { name: /سوپرمارکت احمدی/ }).click()
+    await page.getByLabel(/نام کالا/).fill('بسته چای ممتاز ۵۰۰ گرمی')
+    await page.getByLabel(/^تعداد$/).fill('6')
+    await page.locator('#dist-driver-select').selectOption('drv_karimi')
+    await page.getByRole('button', { name: /قفل نرخ و انتشار/ }).click()
+    await expect(page.locator('#workspace-alert')).toContainText('BRN-1405-106')
+    await page.locator('#logout').click()
+    await page.waitForURL('**/login.html')
+
+    // ۲. راننده همان سفارش را تحویل می‌دهد و امضای دستی ثبت می‌کند
+    await loginWithDemoRole(page, 'DRIVER')
+    const newStop = page.getByTestId('driver-stop-card').filter({ hasText: 'BRN-1405-106' })
+    await expect(newStop).toBeVisible()
+    await newStop.click()
+
+    await page.getByLabel(/کد تأیید مغازه‌دار/).fill('123456')
+    await page.getByRole('button', { name: /تأیید کد/ }).click()
+    const canvas = page.getByTestId('signature-canvas')
+    await canvas.scrollIntoViewIfNeeded()
+    const box = await canvas.boundingBox()
+    if (box) {
+      await page.mouse.move(box.x + 20, box.y + 40)
+      await page.mouse.down()
+      await page.mouse.move(box.x + 140, box.y + 55, { steps: 5 })
+      await page.mouse.up()
     }
-  )
+    await page.getByLabel(/نام تحویل‌گیرنده/).fill('حسین احمدی')
+    await page.getByRole('button', { name: /ثبت نهایی تحویل/ }).click()
+    await expect(page.locator('#workspace-alert')).toContainText('تحویل با موفقیت ثبت شد')
+    await page.locator('#logout').click()
+    await page.waitForURL('**/login.html')
+
+    // ۳. مغازه‌دار سفارش تحویل‌شده را با وضعیت تحویل‌شده و رسید قابل دانلود می‌بیند
+    await loginWithDemoRole(page, 'SHOPKEEPER')
+    const receivedCard = page
+      .getByTestId('incoming-shipment-card')
+      .filter({ hasText: 'BRN-1405-106' })
+    await expect(receivedCard).toBeVisible()
+    await receivedCard.click()
+    await expect(page.getByTestId('shipment-items-list')).toContainText('تحویل‌شده')
+    await expect(page.getByRole('button', { name: /دانلود رسید/ })).toBeVisible()
+  })
 })

@@ -2,34 +2,31 @@
 
 ## 1. Mission and product context
 
-You are contributing to **Barino** («بارینو»), a delivery-and-collection platform for the Iranian
-wholesale trade. A wholesale owner (صاحب عمده‌فروشی) loads a delivery list for the day — which shop,
-which goods, how many — and hands it to a driver (راننده). The driver visits the shops in route
-order, shows the items, the shopkeeper (مغازه‌دار) signs on the device, and any mismatch is corrected
-on the spot with a photo attached. The owner watches progress live and, at month end, has every
-signature, photo and dispute on record. Cheques received from shopkeepers are registered against
-deliveries, reminded before their due date, and closed as cleared or bounced.
+You are contributing to **Barino** («بارینو»), a **wholesale goods distribution management platform** (`نرم‌افزار مدیریت توزیع کالا برای عمده‌فروشی‌ها`) — **NOT** an e-commerce store or a general consumer order-taking marketplace. A wholesale owner (`WHOLESALE_OWNER`) creates a daily delivery list — selecting shops, goods and planned quantities — and assigns it to a driver (`DRIVER`) manually or via an extensible auto-dispatch engine. The driver views the route and stops, delivers the goods, records actual delivered quantities alongside any planned-vs-delivered discrepancy, captures photos of the cargo and receipt, records exact delivery timestamp/status, and collects the shopkeeper's (`SHOPKEEPER`) **handwritten signature drawn with a finger on the touchscreen canvas** (never biometric fingerprint authentication). The owner monitors distribution live, reviews daily and monthly reports, and manages customer cheques (due dates, reminders, cleared vs. bounced status).
 
 This is an evidence and reconciliation product, not a CRUD app. The following invariants are
 non-negotiable and override convenience:
 
 - **No unproven delivery.** A shop stop may never become `DELIVERED` without a valid delivery
-  evidence record: shopkeeper signature, verified mobile (OTP), timestamp, device context and the
-  exact delivered quantities.
-- **Quantities are facts, not suggestions.** The driver may reduce a delivered quantity only through
-  an explicit correction that records planned vs. delivered, a reason, and an optional photo. The
-  original planned list is never overwritten.
+  evidence record: shopkeeper handwritten touchscreen signature, verified mobile (OTP), timestamp,
+  device context, cargo/receipt photo evidence policy, and the exact delivered quantities.
+- **Quantities are facts, not suggestions.** The driver records actual delivered quantities and may
+  record a discrepancy against the planned quantity only through an explicit correction with a
+  reason and photo evidence. The original planned list is never overwritten.
+- **Handwritten screen signature, not biometric fingerprint.** "Digital signature" (`امضای دیجیتال`)
+  in Barino exclusively means a manual signature drawn with a finger or stylus on the device
+  touchscreen canvas. Do not replace it with or confuse it with fingerprint biometric authentication.
 - **Immutable evidence.** Signatures, photos, receipts and corrections are append-only. A correction
   is a new superseding record, never an edit of the original.
-- **A cheque is not cash.** Cheque status, allocations and reminders are append-only, audited and
-  protected by database constraints. Only `CLEARED` moves money.
+- **A cheque is not cash.** Cheque status (`CLEARED` vs `BOUNCED` etc.), allocations and reminders
+  are append-only, audited and protected by database constraints. Only `CLEARED` moves money.
 - **No time or money guessing.** Instants are UTC, business days use `Asia/Tehran`, Jalali dates are
   display-only, and money is integer IRR — never floating point.
 - **Location serves operations, not surveillance.** Driver location is coarse, consent-based,
   visible only to the owner and operations, and never a substitute for a delivery proof.
 
 Make the smallest correct, maintainable, secure change that satisfies an approved specification.
-Do not silently expand scope.
+Do not silently expand scope into an online storefront or consumer shopping cart.
 
 ## 2. Source-of-truth hierarchy
 
@@ -62,8 +59,12 @@ Rules:
 
 - Enforce role **and** object ownership server-side on every request. A driver scoped to one
   business must never read another business's delivery list.
-- A user cannot change their own role. Internal support access is out of scope for this product
-  version.
+- A user cannot change their own role. No fourth public signup role is allowed in this product.
+- **Admin / Operations decision (Phase 1 audit):** For the course demo, only the three public roles
+  above exist. For production operations (`BF-03` driver KYC review, `SUSPENDED` account moderation,
+  login lockout reset, unresolved dispute arbitration, SMS outbox retry, and `Asia/Tehran` holiday
+  calendar management), an isolated internal Admin/Ops panel (`/admin`, non-public staff auth)
+  shall be implemented separately when moving to production readiness.
 - Shopkeepers are linked to a delivery by verified mobile or a business invitation, never by a
   free-typed name, so a stop cannot be signed by the wrong party.
 - Mask sensitive data (cheque serials, national IDs, bank details, other shops' financials) for
@@ -127,9 +128,11 @@ concurrency tests. Do not claim financial or assignment safety based on SQLite a
 
 ### UI verification
 
-The `standalone/` demo has no test runner by design. Static assets must at least pass
-`node --check` for scripts and load without console errors. Manual browser checks are reported as
-manual; automated coverage is not claimed unless it exists.
+The `standalone/` app must pass `npm run build` and `npm run lint` (`node --check` on `server.js`,
+`standalone/assets/auth.js`, and `standalone/assets/app.js`), load without console errors, and pass
+the Playwright E2E suite (`npm run test:e2e`) across both `desktop-chromium` (`1280×800`) and
+`mobile-chromium` (`390×844`) viewports with RTL and zero horizontal overflow checks. Manual checks
+must be reported as manual, and automated test results are never claimed without real execution.
 
 ## 6. Architecture principles
 
@@ -188,6 +191,10 @@ manual; automated coverage is not claimed unless it exists.
   explicit override that is audited.
 - Accepting or assigning must be atomic under concurrency (row lock plus constraint). An expired
   offer never becomes an assignment.
+- **Extensible Auto-Dispatch architecture:** Manual driver assignment (`BF-10`) must sit behind a
+  pluggable `DispatcherStrategy` interface so an automated driver assignment engine (`Auto-Dispatch`
+  scoring by route, capacity, KYC status and availability) can be added without rewriting delivery
+  or locking logic.
 - Reassignment is a new assignment record, never an overwrite of history.
 - Drivers see only their assigned stops and the contact data needed to complete them.
 
@@ -208,12 +215,14 @@ A delivery proof must contain at least:
 - `stop_id`, `proof_id` (server), `client_proof_id` (device-generated, unique) for idempotent
   upload;
 - signer full name and relation (`SHOPKEEPER`, `EMPLOYEE`, `FAMILY`, `OTHER` with note);
-- signature image from the canvas, with capture metadata: signed-at UTC, device ID, app version,
+- signature image drawn **by hand with a finger or stylus on the device touchscreen canvas**
+  (not biometric fingerprint data), with capture metadata: signed-at UTC, device ID, app version,
   timezone offset;
 - OTP verification for the shopkeeper's registered mobile (hashed code, verification time,
   attempts);
-- delivered item lines with quantities, plus any correction reasons;
-- optional photos (cargo condition, storefront, receipt) and a delivery note;
+- delivered item lines with actual delivered quantities vs. planned quantities, plus any discrepancy
+  reasons;
+- cargo and paper receipt photos (`عکس بار و رسید`) and a delivery note;
 - optional coarse geolocation captured only with consent; never required to complete a delivery;
 - a SHA-256 hash over a canonical JSON manifest of metadata and file hashes.
 
@@ -224,9 +233,11 @@ Rules:
   and an actor.
 - A paper waybill photo is an exception path and must be reviewed by the owner before the stop
   counts as delivered.
-- Signature images are served only through short-lived signed URLs after an access check.
-- Fingerprint or device biometrics may be added as an *additional* signer factor via WebAuthn after
-  an approved spec. It never replaces the signature, and raw biometric data is never stored.
+- Signature and cargo/receipt images are served only through short-lived signed URLs after an access
+  check.
+- Do **not** conflate the touchscreen handwritten signature with biometric fingerprint readers. Even
+  if device biometrics are ever proposed in a future spec as an extra auth factor, they never replace
+  the handwritten canvas signature and raw biometric data is never stored.
 - Do not claim a legally qualified electronic signature. Legal review is required before any
   contractual claim.
 
@@ -295,14 +306,21 @@ Rules:
 - Every asynchronous flow needs loading, empty, success, error, disabled and retry states. Disable
   submit while in flight; make retries idempotent.
 - Money inputs accept Persian/Arabic digits, normalize, strip separators, submit integer strings.
+- Search and filter inputs (both UI and API) **must** normalize Persian/Arabic digits (`۰-۹`, `٠-٩`)
+  and Arabic characters (`ي`, `ك` → `ی`, `ک`) before matching (`FR-36a`), with sticky filter headers
+  and zero horizontal overflow down to `360px` viewport width.
 - Dates display Jalali, submit ISO 8601 UTC, and name `Asia/Tehran` where business-day semantics
   matter.
-- Signature capture uses pointer events, scales the canvas for device pixel ratio, supports
-  clear/undo, and keeps stroke data local until submit. Provide a paper fallback and a non-drawing
-  accessible alternative.
-- Quantity correction UI must show planned vs. new quantity side by side and require a reason.
+- Signature capture uses pointer/touch events (`touch-action: none`) for **finger-drawn handwriting
+  on screen**, scales the canvas for device pixel ratio, supports clear/undo, rejects blank canvases,
+  and keeps stroke data local until submit. Provide a paper fallback and an accessible alternative.
+- Quantity correction UI must show planned vs. actual delivered quantity side by side, compute the
+  discrepancy live, and require a reason whenever they differ.
 - Ensure semantic HTML, labels, keyboard navigation, visible focus and accessible errors
   (`aria-describedby`, `role="alert"`, focus the first invalid field).
+- Preserve the existing `standalone/` visual design system unless a task explicitly asks for UI
+  redesign. Legacy two-role (`SHIPPER`/`CARRIER`) code in `standalone/assets/app.js`/`app.ts` and
+  `frontend/src/` is technical debt scheduled for cleanup/migration (`T-02`, `T-04`).
 - Respect `prefers-reduced-motion`; no animation may block input.
 - Do not put authorization or financial decisions only in the UI.
 
@@ -469,15 +487,31 @@ for those documents. Do not bypass this rule because the change looks small.
 
 ### ساختار و پوشش تست‌ها
 
-- **`tests/e2e/auth-and-navigation.spec.ts`**: تست جریان‌های پیاده‌سازی‌شده فعلی روی `standalone/` شامل صفحه ورود (`login.html`)، ثبت‌نام سه‌نقشی و تأیید OTP (`register.html`)، پرکردن حساب‌های نمایشی، قفل امنیتی پس از ۵ تلاش ناموفق، محافظ نشست داشبورد (`dashboard.html`)، خروج امن، چیدمان راست‌به‌چپ (RTL) و اسکرول صحیح در ابعاد دسکتاپ و موبایل.
-- **`tests/e2e/wholesale-owner-journey.spec.ts`**: پوشش سفر کاربری صاحب عمده‌فروشی (`WHOLESALE_OWNER`)؛ شامل جریان فعلی ورود تا داشبورد و سناریوهای TDD آماده برای فاز عملیاتی (ساخت لیست توزیع، جستجو و فیلتر، اسکرول لیست‌ها، مشاهده مدرک تحویل، ثبت و تغییر وضعیت چک).
-- **`tests/e2e/driver-journey.spec.ts`**: پوشش سفر کاربری راننده (`DRIVER`)؛ شامل جریان فعلی ورود تا داشبورد و سناریوهای TDD آماده برای فاز عملیاتی (مشاهده و جستجوی لیست بارها، اسکرول لیست، کلیک روی بار و باز شدن فرم و بوم امضای دیجیتال، وارد کردن OTP مغازه‌دار و اصلاح تعداد).
-- **`tests/e2e/shopkeeper-journey.spec.ts`**: پوشش سفر کاربری مغازه‌دار (`SHOPKEEPER`)؛ شامل جریان فعلی ورود تا داشبورد و سناریوهای TDD آماده برای فاز عملیاتی (مشاهده بارهای در راه، جستجو و اسکرول، تأیید تحویل با OTP و امضا، دانلود رسید و مشاهده وضعیت چک‌ها).
+- **`tests/e2e/auth-and-navigation.spec.ts`**: تست جریان‌های احراز هویت روی `standalone/` شامل ریدایرکت `index.html` به صفحه ورود (`login.html`)، ثبت‌نام سه‌نقشی و تأیید OTP (`register.html`)، پرکردن حساب‌های نمایشی، قفل امنیتی پس از ۵ تلاش ناموفق، محافظ نشست داشبورد (`dashboard.html`)، خروج امن، چیدمان راست‌به‌چپ (RTL) و اسکرول صحیح در ابعاد دسکتاپ و موبایل.
+- **`tests/e2e/wholesale-owner-journey.spec.ts`**: پوشش کامل سفر کاربری صاحب عمده‌فروشی (`WHOLESALE_OWNER`)؛ شامل جستجوی سراسری با ارقام فارسی و بازشدن جزئیات، ساخت لیست توزیع روزانه جدید، پیشنهاد تخصیص خودکار راننده (`DispatcherStrategy`)، جستجو و فیلتر در لیست توزیع، ثبت چک جدید، ارسال یادآور پرداخت، ثبت پاس‌شدن چک و گزارش روزانه/ماهانه.
+- **`tests/e2e/driver-journey.spec.ts`**: پوشش کامل سفر کاربری راننده (`DRIVER`)؛ شامل مشاهده کارت‌ها، جستجو و فیلتر مسیر امروز، ثبت مراحل بارگیری و در مسیر، تغییر مقدار واقعی تحویل و ثبت علت اختلاف، پیوست عکس بار و رسید، کنترل خطا و تأیید OTP مغازه‌دار، رسم امضای دستی روی بوم Canvas، ثبت نهایی و قفل تحویل و دریافت رسید.
+- **`tests/e2e/shopkeeper-journey.spec.ts`**: پوشش کامل سفر کاربری مغازه‌دار (`SHOPKEEPER`) و جریان یکپارچه سه‌نقشی؛ شامل جستجوی بارهای در راه، مشاهده اقلام تحویلی و امضای دستی، دانلود رسید، تأیید تحویل چک در «چک‌های من» و آزمایش سرتاسری پایداری داده بین عمده‌فروش، راننده و مغازه‌دار.
 
 ### اصول و نحوه اجرا
 
-- برای اجرای تست‌ها، سرور محلی باید روی پورت `3000` در حال اجرا باشد (یا از تنظیم `webServer` در `playwright.config.ts` استفاده شود) و مرورگر Chromium از طریق `npx playwright install chromium` نصب شده باشد:
-  - اجرای همه تست‌ها: `npm run test:e2e` یا `npx playwright test`
+- سرور Express پروژه به‌صورت خودکار از طریق تنظیم `webServer` در `playwright.config.ts` با دستور `node server.js` و متغیر محیطی `PORT=3100` روی آدرس `http://127.0.0.1:3100` اجرا می‌شود؛ پیش‌نیاز مرورگر، نصب Chromium با `npx playwright install chromium` است:
+  - اجرای بررسی نحو و بیلد: `npm run build` و `npm run lint`
+  - اجرای همه تست‌های سرتاسری (۱۳ سناریو در دو پروژه دسکتاپ و موبایل = **۲۶ اجرای فعال**): `npm run test:e2e` یا `npx playwright test`
   - اجرای یک فایل مشخص: `npx playwright test agentic-scheduling-blueprint/tests/e2e/driver-journey.spec.ts`
-- مطابق اصل TDD در بخش ۵ (`Red → Green → Refactor`)، تست‌هایی که مربوط به قابلیت‌های آتی تعریف‌شده در `docs/SRS.md` و `Task-List.md` (`BF-05` تا `BF-26`) هستند و هنوز رابط کاربری آن‌ها ساخته نشده، با `test.fixme(...)` علامت‌گذاری شده‌اند تا به‌عنوان قرارداد قابل اجرا باقی بمانند و پس از پیاده‌سازی هر فیچر فعال شوند. هیچ تستی با ادعای ساختگی سبز نمی‌شود.
+- هرگونه `test.fixme` فقط در صورت پیاده‌سازی‌نشدن واقعی قابلیت در رابط کاربری مجاز است و هرگز نباید با تغییر ساختگی یا ضعیف‌کردن assertion تست را سبز نشان داد.
+
+## 24. Runtime, Debugging Workflow and Vercel Deployment Rules
+
+- **Local development & server runtime:**
+  - Root `package.json` uses `"type": "module"`. Run locally via `npm run dev` or `npm start` (`node server.js`, serving `agentic-scheduling-blueprint/standalone` on `PORT`, defaulting to `3000`, and `3100` during Playwright runs). Do not use CommonJS `standalone/serve.js` under the ESM root.
+  - All shared demo operational state (distributions, stops, discrepancies, handwritten signatures, cargo/receipt photos, cheques, and reminders) persists across the three roles in `localStorage` (`barino.demo.workspace.v1`) alongside session state (`barino.demo.session.v1`).
+- **Debugging standards:**
+  - Always inspect Playwright failure screenshots and `error-context.md` under `test-results/` before patching; verify both `desktop-chromium` (`1280×800`) and `mobile-chromium` (`390×844`) for RTL direction and `scrollWidth <= clientWidth + 1` (wrap wide `.item-table` blocks in `.table-scroll` so mobile never overflows horizontally).
+  - Any re-rendering toolbar/form in `standalone/assets/app.js` must preserve in-progress draft inputs (`state.distDraft`, `state.deliveryDraft`) and restore focus/selection on search inputs.
+  - Run `npm run build && npm run lint && npm run test:e2e` after final edits and report only exact observed pass/fail outputs.
+- **Vercel deployment (`vercel.json`):**
+  - Root `/vercel.json` configures static deployment for Barino with `"buildCommand": "npm run build"`, `"outputDirectory": "agentic-scheduling-blueprint/standalone"`, `"cleanUrls": false`, and security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`).
+  - Live deployment via CLI requires an authenticated Vercel CLI / `VERCEL_TOKEN` (or connecting the GitHub repository in the Vercel dashboard with root directory `.` so `/vercel.json` is applied automatically). Future production FastAPI/PostgreSQL/Redis/S3 services must sit on persistent managed/container hosting behind the same domain so `HttpOnly` + CSRF cookies remain first-party.
+- **No unapproved push / UI rewrite:** Preserve the existing visual design tokens (`styles.css` / `auth.css` emerald-teal + amber + `Vazirmatn`) and never push to GitHub unless explicitly requested.
+
 

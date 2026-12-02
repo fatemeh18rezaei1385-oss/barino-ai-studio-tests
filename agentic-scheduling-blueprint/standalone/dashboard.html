@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#073f3a" />
-    <meta name="description" content="داشبورد بارینو — دفتر بار عمده‌فروشی" />
+    <meta name="description" content="داشبورد بارینو — دفتر بار عمده‌فروشی، توزیع، امضای دیجیتال و مدیریت چک" />
     <title>داشبورد | بارینو</title>
     <link rel="stylesheet" href="assets/styles.css" />
   </head>
@@ -53,8 +53,8 @@
         </p>
       </section>
 
-      <div class="dash-grid">
-        <article class="dash-card" data-role="WHOLESALE_OWNER" hidden>
+      <div class="dash-grid" aria-label="میانبرهای سریع نقش">
+        <article class="dash-card" data-role="WHOLESALE_OWNER" data-nav-tab="owner-distributions" hidden>
           <span class="card-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M4 9.5V19h16V9.5" />
@@ -64,11 +64,13 @@
             </svg>
           </span>
           <h2>لیست توزیع امروز</h2>
-          <p>مغازه‌ها، اقلام و ترتیب مسیر را بچینید و لیست را برای راننده بفرستید.</p>
-          <span class="soon">در فاز بعدی فعال می‌شود · BF-05</span>
+          <p>مغازه‌ها، کالاها و تعداد درخواستی را ثبت کنید و درخواست را به راننده بسپارید.</p>
+          <a href="#workspace-panel" class="card-action" data-open-tab="owner-distributions">
+            مشاهده لیست توزیع امروز
+          </a>
         </article>
 
-        <article class="dash-card" data-role="WHOLESALE_OWNER" hidden>
+        <article class="dash-card" data-role="WHOLESALE_OWNER" data-nav-tab="owner-cheques" hidden>
           <span class="card-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="6" width="18" height="12" rx="2" />
@@ -78,11 +80,13 @@
             </svg>
           </span>
           <h2>چک‌ها و سررسید</h2>
-          <p>چک‌های دریافتی، یادآوری پیش از سررسید و ثبت نتیجه پاس یا برگشت.</p>
-          <span class="soon">در فاز بعدی فعال می‌شود · BF-20</span>
+          <p>چک‌های دریافتی، یادآوری پرداخت پیش از سررسید و ثبت نتیجه پاس یا برگشت.</p>
+          <a href="#workspace-panel" class="card-action" data-open-tab="owner-cheques">
+            مدیریت چک‌ها و سررسید
+          </a>
         </article>
 
-        <article class="dash-card" data-role="DRIVER" hidden>
+        <article class="dash-card" data-role="DRIVER" data-nav-tab="driver-route" hidden>
           <span class="card-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M3 16.5V8h11v8.5" />
@@ -92,11 +96,13 @@
             </svg>
           </span>
           <h2>مسیر امروز</h2>
-          <p>ایستگاه‌های تخصیص‌یافته، ترتیب مسیر و وضعیت هر مغازه.</p>
-          <span class="soon">در فاز بعدی فعال می‌شود · BF-12</span>
+          <p>ایستگاه‌های تخصیص‌یافته، ترتیب مسیر، کالاها و وضعیت هر مغازه.</p>
+          <a href="#workspace-panel" class="card-action" data-open-tab="driver-route">
+            مشاهده مسیر امروز و کارتابل بارها
+          </a>
         </article>
 
-        <article class="dash-card" data-role="DRIVER" hidden>
+        <article class="dash-card" data-role="DRIVER" data-nav-tab="driver-delivery" hidden>
           <span class="card-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M4 19l4.5-4.5" />
@@ -105,11 +111,13 @@
             </svg>
           </span>
           <h2>ثبت تحویل و امضا</h2>
-          <p>تأیید مغازه‌دار با کد پیامکی، امضا روی صفحه، عکس بار و اصلاح تعداد.</p>
-          <span class="soon">در فاز بعدی فعال می‌شود · BF-15</span>
+          <p>ثبت مقدار واقعی تحویل، اختلاف، عکس بار و رسید و امضای دستی مغازه‌دار با انگشت.</p>
+          <a href="#workspace-panel" class="card-action" data-open-tab="driver-delivery">
+            ورود به ثبت تحویل و امضا
+          </a>
         </article>
 
-        <article class="dash-card" data-role="SHOPKEEPER" hidden>
+        <article class="dash-card" data-role="SHOPKEEPER" data-nav-tab="shopkeeper-deliveries" hidden>
           <span class="card-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M4 10l1.7-5h12.6L20 10" />
@@ -119,11 +127,13 @@
             </svg>
           </span>
           <h2>بارهای در راه</h2>
-          <p>سفارش‌های امروز، نام راننده و زمان تقریبی رسیدن به فروشگاه.</p>
-          <span class="soon">در فاز بعدی فعال می‌شود · BF-14</span>
+          <p>سفارش‌های امروز، اقلام ارسالی، نام راننده و وضعیت تحویل در فروشگاه.</p>
+          <a href="#workspace-panel" class="card-action" data-open-tab="shopkeeper-deliveries">
+            مشاهده بارهای در راه
+          </a>
         </article>
 
-        <article class="dash-card" data-role="SHOPKEEPER" hidden>
+        <article class="dash-card" data-role="SHOPKEEPER" data-nav-tab="shopkeeper-cheques" hidden>
           <span class="card-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="6" width="18" height="12" rx="2" />
@@ -133,11 +143,13 @@
             </svg>
           </span>
           <h2>چک‌های من</h2>
-          <p>چک‌های صادرشده، تاریخ سررسید و وضعیت وصول یا برگشت.</p>
-          <span class="soon">در فاز بعدی فعال می‌شود · BF-24</span>
+          <p>چک‌های تحویلی، سررسید، یادآورها و وضعیت پاس‌شدن یا برگشت‌خوردن.</p>
+          <a href="#workspace-panel" class="card-action" data-open-tab="shopkeeper-cheques">
+            مشاهده چک‌های من
+          </a>
         </article>
 
-        <article class="dash-card">
+        <article class="dash-card" data-nav-tab="shared-reports">
           <span class="card-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M4 20V9" />
@@ -146,36 +158,49 @@
               <path d="M21 20H3" />
             </svg>
           </span>
-          <h2>گزارش روز</h2>
-          <p>خلاصه تحویل‌ها، مغازه‌های دارای اختلاف و ایستگاه‌های باقی‌مانده.</p>
-          <span class="soon">در فاز بعدی فعال می‌شود · BF-26</span>
-        </article>
-
-        <article class="dash-card">
-          <span class="card-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 3l7 3v5.2c0 4.3-2.9 7.5-7 8.8-4.1-1.3-7-4.5-7-8.8V6l7-3z" />
-              <path d="M8.6 12.2l2.3 2.3 4.5-4.7" />
-            </svg>
-          </span>
-          <h2>امنیت حساب</h2>
-          <p>شماره موبایل شما تأیید شده است. نشست‌ها و رمز عبور را از تنظیمات مدیریت کنید.</p>
-          <span class="soon">در فاز بعدی فعال می‌شود · BF-30</span>
+          <h2>گزارش روزانه و ماهانه</h2>
+          <p>آمار تحویل‌ها، اختلاف تعداد کالاها، عملکرد رانندگان و چک‌های وصول‌شده.</p>
+          <a href="#workspace-panel" class="card-action" data-open-tab="shared-reports">
+            مشاهده گزارش‌ها
+          </a>
         </article>
       </div>
 
-      <div class="dash-note">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 10.5v5" stroke-linecap="round" />
-          <circle cx="12" cy="7.8" r="1" fill="currentColor" stroke="none" />
-        </svg>
-        <p style="margin: 0">
-          این نسخه نمایشی فقط جریان «ثبت‌نام، تأیید شماره و ورود» و صفحه هر نقش را پیاده‌سازی کرده
-          است. لیست توزیع، امضای دیجیتال و مدیریت چک در فازهای بعدی مطابق
-          <code>Task-List.md</code> اضافه می‌شوند.
-        </p>
-      </div>
+      <!-- Interactive Operational Workspace -->
+      <section class="workspace" id="workspace-panel" aria-label="محیط کار عملیاتی بارینو">
+        <!-- Global Search Bar with Clickable Results -->
+        <div class="search-panel">
+          <div class="search-bar-wrap">
+            <label for="global-search" class="sr-only">جستجوی سریع در سفارش‌ها، مغازه‌ها، کالاها، رانندگان و چک‌ها</label>
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="M20 20l-3.5-3.5" stroke-linecap="round" />
+              </svg>
+              <input
+                id="global-search"
+                type="search"
+                placeholder="جستجوی سریع: نام مغازه، کالا، کد توزیع، راننده یا شماره چک…"
+                autocomplete="off"
+              />
+              <button type="button" class="btn-clear-search" id="global-search-clear" hidden>پاک کردن</button>
+            </div>
+          </div>
+          <div class="search-results" id="global-search-results" hidden aria-live="polite"></div>
+        </div>
+
+        <!-- Feedback Toast / Banner -->
+        <div class="alert" id="workspace-alert" role="status" aria-live="polite" hidden></div>
+
+        <!-- Role Navigation Tabs -->
+        <nav class="workspace-tabs" id="workspace-tabs" aria-label="بخش‌های کاری"></nav>
+
+        <!-- Two-Column Workspace Content (List + Detail Drawer) -->
+        <div class="workspace-layout" id="workspace-layout">
+          <div class="workspace-primary" id="workspace-primary"></div>
+          <aside class="workspace-detail" id="detail-panel" aria-label="جزئیات مورد انتخاب‌شده"></aside>
+        </div>
+      </section>
     </main>
 
     <script src="assets/app.js" defer></script>

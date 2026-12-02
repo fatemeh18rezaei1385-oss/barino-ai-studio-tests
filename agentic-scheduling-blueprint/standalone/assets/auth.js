@@ -751,11 +751,13 @@
       })
     }
 
-    function clearOtpInputs() {
+    function clearOtpInputs(preserveError) {
       otpInputs.forEach(function (input) {
         input.value = ''
       })
-      clearOtpError()
+      if (!preserveError) {
+        clearOtpError()
+      }
     }
 
     function otpCode() {
@@ -1064,7 +1066,7 @@
               }
 
               setBusy(otpSubmit, false, 'تأیید و ادامه')
-              clearOtpInputs()
+              clearOtpInputs(true)
               focusOtp(0)
               return
             }

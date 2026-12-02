@@ -1,4 +1,12 @@
-import { defineConfig, devices } from '@playwright/test'
+import fs from 'node:fs'
+import { chromium, defineConfig, devices } from '@playwright/test'
+
+const fallbackHeadlessShell = '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell'
+const executablePath =
+  process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
+  (!fs.existsSync(chromium.executablePath()) && fs.existsSync(fallbackHeadlessShell)
+    ? fallbackHeadlessShell
+    : undefined)
 
 export default defineConfig({
   testDir: './agentic-scheduling-blueprint/tests/e2e',
@@ -8,11 +16,12 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
-    baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:3000',
+    baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:3100',
     locale: 'fa-IR',
     timezoneId: 'Asia/Tehran',
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
+    ...(executablePath ? { launchOptions: { executablePath } } : {}),
   },
   projects: [
     {
@@ -26,8 +35,11 @@ export default defineConfig({
   ],
   webServer: {
     command: 'node server.js',
-    url: 'http://127.0.0.1:3000/login.html',
-    reuseExistingServer: true,
+    url: 'http://127.0.0.1:3100/login.html',
+    env: {
+      PORT: '3100',
+    },
+    reuseExistingServer: !process.env.CI,
     timeout: 30_000,
   },
 })
