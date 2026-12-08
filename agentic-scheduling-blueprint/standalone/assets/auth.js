@@ -1,84 +1,20 @@
 /* ==========================================================================
-   Barino — demo authentication runtime (login + registration)
-   Plain browser script: no modules, no packages, works from file://.
-
-   SECURITY: this is a UI demo. Accounts and demo passwords live in browser
-   storage, the OTP is fixed, and nothing leaves the browser. It is not an
-   authentication implementation and must never hold real credentials.
+   Barino — API-backed authentication runtime (login + registration)
+   Uses HttpOnly server sessions (/api/v1/auth/*) backed by SQLite.
    ========================================================================== */
-(function () {
+;(function () {
   'use strict'
 
   /* ------------------------------------------------------------------ config */
 
-  var ACCOUNTS_KEY = 'barino.demo.accounts.v1'
-  var SESSION_KEY = 'barino.demo.session.v1'
-  var DEMO_OTP = '123456'
   var DEMO_PASSWORD = 'Barino@1404'
   var RESEND_SECONDS = 60
-  var MAX_OTP_ATTEMPTS = 5
-  var MAX_LOGIN_ATTEMPTS = 5
-  var LOCK_MINUTES = 15
-  var REQUEST_DELAY = 520
-
-  var ROLE_LABELS = {
-    WHOLESALE_OWNER: 'صاحب عمده‌فروشی',
-    DRIVER: 'راننده',
-    SHOPKEEPER: 'مغازه‌دار',
-    SHIPPER: 'فرستنده',
-    CARRIER: 'حمل‌کننده'
-  }
 
   var ROLE_NAME_COPY = {
     WHOLESALE_OWNER: { label: 'نام کسب‌وکار', placeholder: 'مثلاً پخش مواد غذایی محمدی' },
     DRIVER: { label: 'نام و نام خانوادگی', placeholder: 'مثلاً رضا کریمی' },
-    SHOPKEEPER: { label: 'نام فروشگاه', placeholder: 'مثلاً سوپرمارکت احمدی' }
+    SHOPKEEPER: { label: 'نام فروشگاه', placeholder: 'مثلاً سوپرمارکت احمدی' },
   }
-
-  var DEMO_ACCOUNTS = [
-    {
-      id: 'usr_demo_owner',
-      fullName: 'سارا محمدی',
-      businessName: 'پخش محمدی',
-      mobile: '09121234567',
-      email: '',
-      accountType: 'WHOLESALE_OWNER',
-      status: 'ACTIVE',
-      password: DEMO_PASSWORD,
-      failedAttempts: 0,
-      lockedUntil: null,
-      createdAt: 0,
-      isDemo: true
-    },
-    {
-      id: 'usr_demo_driver',
-      fullName: 'رضا کریمی',
-      businessName: '',
-      mobile: '09351234567',
-      email: '',
-      accountType: 'DRIVER',
-      status: 'ACTIVE',
-      password: DEMO_PASSWORD,
-      failedAttempts: 0,
-      lockedUntil: null,
-      createdAt: 0,
-      isDemo: true
-    },
-    {
-      id: 'usr_demo_shop',
-      fullName: 'حسین احمدی',
-      businessName: 'سوپرمارکت احمدی',
-      mobile: '09127654321',
-      email: '',
-      accountType: 'SHOPKEEPER',
-      status: 'ACTIVE',
-      password: DEMO_PASSWORD,
-      failedAttempts: 0,
-      lockedUntil: null,
-      createdAt: 0,
-      isDemo: true
-    }
-  ]
 
   /* ------------------------------------------------------------------- utils */
 
@@ -88,12 +24,6 @@
 
   function $$(selector, root) {
     return Array.prototype.slice.call((root || document).querySelectorAll(selector))
-  }
-
-  function wait(ms) {
-    return new Promise(function (resolve) {
-      window.setTimeout(resolve, ms)
-    })
   }
 
   var FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹'
@@ -183,106 +113,30 @@
     return { level: 'strong', label: 'قوی' }
   }
 
-  /* ----------------------------------------------------------------- storage */
-
-  function storageAvailable(kind) {
-    try {
-      var storage = window[kind]
-      var probe = '__barino_probe__'
-      storage.setItem(probe, '1')
-      storage.removeItem(probe)
-      return true
-    } catch (error) {
-      return false
-    }
-  }
-
-  function copySeeds() {
-    return DEMO_ACCOUNTS.map(function (account) {
-      return JSON.parse(JSON.stringify(account))
-    })
-  }
-
-  function readAccounts() {
-    if (!storageAvailable('localStorage')) {
-      return copySeeds()
-    }
-
-    var accounts
-    try {
-      var raw = window.localStorage.getItem(ACCOUNTS_KEY)
-      accounts = raw ? JSON.parse(raw) : []
-      if (!Array.isArray(accounts)) accounts = []
-    } catch (error) {
-      accounts = []
-    }
-
-    var added = false
-    copySeeds().forEach(function (seed) {
-      var exists = accounts.some(function (account) {
-        return normalizeMobile(account.mobile) === seed.mobile
+  function apiRequest(url, options) {
+    var opts = Object.assign(
+      {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Barino-Web',
+        },
+      },
+      options || {}
+    )
+    return window
+      .fetch(url, opts)
+      .then(function (response) {
+        return response
+          .json()
+          .catch(function () {
+            return {}
+          })
+          .then(function (data) {
+            return { ok: response.ok, status: response.status, data: data || {} }
+          })
       })
-      if (!exists) {
-        accounts.push(seed)
-        added = true
-      }
-    })
-
-    if (added) saveAccounts(accounts)
-    return accounts
-  }
-
-  function saveAccounts(accounts) {
-    if (!storageAvailable('localStorage')) return
-    try {
-      window.localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts))
-    } catch (error) {
-      /* storage full or blocked — the demo still works in memory */
-    }
-  }
-
-  function publicUser(account) {
-    return {
-      id: account.id,
-      fullName: account.fullName,
-      businessName: account.businessName || '',
-      mobile: normalizeMobile(account.mobile),
-      email: account.email || null,
-      accountType: account.accountType,
-      roleLabel: ROLE_LABELS[account.accountType] || account.accountType,
-      status: account.status
-    }
-  }
-
-  function saveSession(payload, remember) {
-    var raw = JSON.stringify(payload)
-    try {
-      if (remember) {
-        window.localStorage.setItem(SESSION_KEY, raw)
-        window.sessionStorage.removeItem(SESSION_KEY)
-      } else {
-        window.sessionStorage.setItem(SESSION_KEY, raw)
-        window.localStorage.removeItem(SESSION_KEY)
-      }
-    } catch (error) {
-      /* ignore */
-    }
-  }
-
-  function readSession() {
-    try {
-      var raw = window.sessionStorage.getItem(SESSION_KEY) || window.localStorage.getItem(SESSION_KEY)
-      if (!raw) return null
-      var parsed = JSON.parse(raw)
-      if (!parsed || !parsed.user || !parsed.user.id) return null
-      return parsed
-    } catch (error) {
-      return null
-    }
-  }
-
-  function openSession(account, remember) {
-    saveSession({ user: publicUser(account), signedInAt: new Date().toISOString(), remember: Boolean(remember) }, remember)
   }
 
   /* ---------------------------------------------------------------- ui utils */
@@ -293,7 +147,7 @@
     success:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.2l2.6 2.6 5.2-5.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     info:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1" fill="currentColor" stroke="none"/></svg>'
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1" fill="currentColor" stroke="none"/></svg>',
   }
 
   function showNotice(element, variant, title, message, link) {
@@ -404,10 +258,6 @@
     if (labelElement && label) labelElement.textContent = label
   }
 
-  function roleLabel(code) {
-    return ROLE_LABELS[code] || code
-  }
-
   /* -------------------------------------------------------------- validation */
 
   function validateName(value) {
@@ -472,13 +322,20 @@
     var forgotButton = $('#forgot-link')
     var banner = $('#session-banner')
 
-    var session = readSession()
-    if (session && banner) {
-      var sessionName = $('#session-name')
-      if (sessionName) {
-        sessionName.textContent = session.user.fullName || 'کاربر بارینو'
-      }
-      banner.hidden = false
+    if (banner) {
+      apiRequest('/api/v1/auth/me')
+        .then(function (resp) {
+          if (resp.ok && resp.data && resp.data.user) {
+            var sessionName = $('#session-name')
+            if (sessionName) {
+              sessionName.textContent = resp.data.user.fullName || 'کاربر بارینو'
+            }
+            banner.hidden = false
+          }
+        })
+        .catch(function () {
+          /* unauthenticated */
+        })
     }
 
     if (forgotButton) {
@@ -487,7 +344,7 @@
           alertBox,
           'info',
           'بازیابی رمز عبور',
-          'در این نسخه نمایشی، بازیابی رمز فعال نیست. می‌توانید با یکی از حساب‌های نمایشی وارد شوید یا یک حساب جدید بسازید.'
+          'برای تست می‌توانید با یکی از حساب‌های آماده وارد شوید یا یک حساب جدید بسازید.'
         )
       })
     }
@@ -545,89 +402,55 @@
 
       setBusy(submitButton, true, 'در حال بررسی…')
 
-      wait(REQUEST_DELAY)
-        .then(function () {
-          var accounts = readAccounts()
-          var account = accounts.filter(function (item) {
-            return normalizeMobile(item.mobile) === mobile
-          })[0]
-          var now = Date.now()
-
-          if (!account) {
+      apiRequest('/api/v1/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ mobile: mobile, password: password, remember: remember }),
+      })
+        .then(function (resp) {
+          if (!resp.ok) {
             setBusy(submitButton, false, 'ورود به حساب')
-            showNotice(alertBox, 'error', 'ورود انجام نشد', 'شماره موبایل یا رمز عبور درست نیست.')
-            focusField(passwordInput)
-            return
-          }
-
-          if (account.lockedUntil && account.lockedUntil > now) {
-            var minutes = Math.max(1, Math.ceil((account.lockedUntil - now) / 60000))
-            setBusy(submitButton, false, 'ورود به حساب')
-            showNotice(
-              alertBox,
-              'error',
-              'ورود موقتاً محدود شده است',
-              'به دلیل تلاش‌های ناموفق، ورود تا حدود ' + toFaDigits(minutes) + ' دقیقه دیگر ممکن نیست.'
-            )
-            return
-          }
-
-          if (account.status === 'PENDING_VERIFICATION') {
-            setBusy(submitButton, false, 'ورود به حساب')
-            showNotice(
-              alertBox,
-              'info',
-              'شماره موبایل تأیید نشده است',
-              'برای فعال‌سازی حساب، کد تأیید پیامک‌شده را وارد کنید.',
-              { href: 'register.html?verify=' + encodeURIComponent(mobile), text: 'دریافت کد تأیید' }
-            )
-            return
-          }
-
-          if (account.status === 'SUSPENDED') {
-            setBusy(submitButton, false, 'ورود به حساب')
-            showNotice(alertBox, 'error', 'حساب معلق است', 'این حساب توسط پشتیبانی معلق شده است.')
-            return
-          }
-
-          if (account.password !== password) {
-            account.failedAttempts = (account.failedAttempts || 0) + 1
-
-            if (account.failedAttempts >= MAX_LOGIN_ATTEMPTS) {
-              account.failedAttempts = 0
-              account.lockedUntil = now + LOCK_MINUTES * 60000
-              saveAccounts(accounts)
-              setBusy(submitButton, false, 'ورود به حساب')
+            var data = resp.data || {}
+            if (resp.status === 423 || data.error === 'ACCOUNT_LOCKED') {
               showNotice(
                 alertBox,
                 'error',
                 'ورود موقتاً محدود شده است',
-                'چند تلاش ناموفق پشت سر هم انجام شد. لطفاً ' +
-                  toFaDigits(LOCK_MINUTES) +
-                  ' دقیقه بعد دوباره تلاش کنید.'
+                data.message || 'به دلیل تلاش‌های ناموفق، ورود موقتاً محدود شده است.'
               )
               return
             }
+            if (data.error === 'PENDING_VERIFICATION' || data.pendingVerification) {
+              showNotice(
+                alertBox,
+                'info',
+                'شماره موبایل تأیید نشده است',
+                data.message || 'برای فعال‌سازی حساب، کد تأیید پیامک‌شده را وارد کنید.',
+                { href: 'register.html?verify=' + encodeURIComponent(mobile), text: 'دریافت کد تأیید' }
+              )
+              return
+            }
+            if (data.error === 'ACCOUNT_SUSPENDED') {
+              showNotice(alertBox, 'error', 'حساب معلق است', data.message || 'این حساب معلق شده است.')
+              return
+            }
 
-            saveAccounts(accounts)
-            setBusy(submitButton, false, 'ورود به حساب')
-            showNotice(alertBox, 'error', 'ورود انجام نشد', 'شماره موبایل یا رمز عبور درست نیست.')
+            showNotice(
+              alertBox,
+              'error',
+              'ورود انجام نشد',
+              data.message || 'شماره موبایل یا رمز عبور درست نیست.'
+            )
             passwordInput.value = ''
             focusField(passwordInput)
             return
           }
-
-          account.failedAttempts = 0
-          account.lockedUntil = null
-          saveAccounts(accounts)
-          openSession(account, remember)
 
           markDone(submitButton, 'ورود موفق؛ انتقال به داشبورد')
           showNotice(alertBox, 'success', 'خوش آمدید', 'در حال باز کردن دفتر بار شما…')
 
           window.setTimeout(function () {
             window.location.href = 'dashboard.html'
-          }, 620)
+          }, 260)
         })
         .catch(function () {
           setBusy(submitButton, false, 'ورود به حساب')
@@ -666,12 +489,8 @@
     var otpEdit = $('#otp-edit-mobile')
 
     var pendingMobile = null
-    var pendingRole = 'WHOLESALE_OWNER'
-    var otpAttempts = 0
     var countdownId = null
     var remaining = 0
-
-    /* role selection */
 
     function applyRoleCopy(role) {
       var copy = ROLE_NAME_COPY[role] || ROLE_NAME_COPY.WHOLESALE_OWNER
@@ -690,8 +509,6 @@
       })
       if (radio.checked) applyRoleCopy(radio.value)
     })
-
-    /* live validation */
 
     ;[nameInput, mobileInput, confirmInput].forEach(function (input) {
       if (!input) return
@@ -726,8 +543,6 @@
         }
       })
     }
-
-    /* OTP helpers */
 
     function setOtpError(message) {
       if (otpError) {
@@ -803,7 +618,6 @@
 
     function showOtpStep(mobile) {
       pendingMobile = mobile
-      otpAttempts = 0
 
       clearOtpInputs()
       hideNotice(otpAlert)
@@ -817,15 +631,12 @@
       startCountdown()
 
       window.scrollTo(0, 0)
-      window.setTimeout(function () {
-        focusOtp(0)
-      }, 80)
+      focusOtp(0)
     }
 
     function backToForm() {
       stopCountdown()
       pendingMobile = null
-      otpAttempts = 0
       clearOtpInputs()
       hideNotice(otpAlert)
 
@@ -883,24 +694,33 @@
     if (otpResend) {
       otpResend.addEventListener('click', function () {
         if (!pendingMobile) return
-
-        otpAttempts = 0
-        if (otpSubmit) {
-          otpSubmit.disabled = false
-          setBusy(otpSubmit, false, 'تأیید و ادامه')
-        }
-        clearOtpInputs()
-        startCountdown()
-        showNotice(otpAlert, 'info', 'کد جدید ارسال شد', 'در نسخه نمایشی، کد تأیید ثابت ۱۲۳۴۵۶ است.')
-        focusOtp(0)
+        apiRequest('/api/v1/auth/resend-otp', {
+          method: 'POST',
+          body: JSON.stringify({ mobile: pendingMobile }),
+        })
+          .then(function (resp) {
+            if (otpSubmit) {
+              otpSubmit.disabled = false
+              setBusy(otpSubmit, false, 'تأیید و ادامه')
+            }
+            clearOtpInputs()
+            startCountdown()
+            if (resp.ok) {
+              showNotice(otpAlert, 'info', 'کد جدید ارسال شد', 'کد تأیید جدید ارسال شد (در حالت آزمایشی: ۱۲۳۴۵۶).')
+            } else {
+              showNotice(otpAlert, 'error', 'خطا در ارسال مجدد', resp.data.message || 'ارسال مجدد انجام نشد.')
+            }
+            focusOtp(0)
+          })
+          .catch(function () {
+            showNotice(otpAlert, 'error', 'ارتباط برقرار نشد', 'مشکلی پیش آمد.')
+          })
       })
     }
 
     if (otpEdit) {
       otpEdit.addEventListener('click', backToForm)
     }
-
-    /* step 1 — create the account */
 
     form.addEventListener('submit', function (event) {
       event.preventDefault()
@@ -964,58 +784,57 @@
 
       var mobile = normalizeMobile(mobileInput.value)
       var name = nameInput.value.trim().replace(/\s+/g, ' ')
-      var accounts = readAccounts()
-      var duplicate = accounts.filter(function (account) {
-        return normalizeMobile(account.mobile) === mobile
-      })[0]
-
-      if (duplicate) {
-        setFieldError(mobileInput, 'این شماره قبلاً ثبت‌نام کرده است.')
-        showNotice(
-          alertBox,
-          'info',
-          'این شماره قبلاً ثبت شده است',
-          'اگر حساب دارید وارد شوید؛ در غیر این صورت کد تأیید حساب قبلی را تکمیل کنید.',
-          { href: 'login.html', text: 'رفتن به صفحه ورود' }
-        )
-        focusField(mobileInput)
-        return
-      }
 
       setBusy(submitButton, true, 'در حال ساخت حساب…')
 
-      wait(REQUEST_DELAY)
-        .then(function () {
-          var account = {
-            id: 'usr_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-            fullName: name,
-            businessName: role === 'DRIVER' ? '' : name,
-            mobile: mobile,
-            email: '',
-            accountType: role,
-            status: 'PENDING_VERIFICATION',
-            password: passwordInput.value,
-            failedAttempts: 0,
-            lockedUntil: null,
-            createdAt: Date.now(),
-            isDemo: false
+      apiRequest('/api/v1/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: name,
+          mobile: mobile,
+          password: passwordInput.value,
+          accountType: role,
+        }),
+      })
+        .then(function (resp) {
+          setBusy(submitButton, false, 'ساخت حساب')
+          if (!resp.ok) {
+            var data = resp.data || {}
+            if (resp.status === 409 && data.pendingVerification) {
+              setFieldError(mobileInput, 'این شماره قبلاً ثبت‌نام کرده و در انتظار تأیید کد است.')
+              showNotice(
+                alertBox,
+                'info',
+                'تکمیل ثبت‌نام در انتظار تأیید',
+                data.message || 'این شماره قبلاً ثبت شده اما کد تأیید ۶ رقمی آن هنوز وارد نشده است.',
+                { href: 'register.html?verify=' + encodeURIComponent(mobile), text: 'ادامه و تأیید کد' }
+              )
+              focusField(mobileInput)
+              return
+            }
+            if (resp.status === 409) {
+              setFieldError(mobileInput, 'این شماره قبلاً ثبت‌نام کرده است.')
+              showNotice(
+                alertBox,
+                'info',
+                'این شماره قبلاً ثبت شده است',
+                'اگر حساب دارید وارد شوید؛ در غیر این صورت شماره دیگری را ثبت کنید.',
+                { href: 'login.html', text: 'رفتن به صفحه ورود' }
+              )
+              focusField(mobileInput)
+              return
+            }
+            showNotice(alertBox, 'error', 'ثبت‌نام انجام نشد', data.message || 'اطلاعات را دوباره بررسی کنید.')
+            return
           }
 
-          var latest = readAccounts()
-          latest.push(account)
-          saveAccounts(latest)
-
-          pendingRole = role
-          setBusy(submitButton, false, 'ساخت حساب')
-          showOtpStep(mobile)
+          showOtpStep(resp.data.mobile || mobile)
         })
         .catch(function () {
           setBusy(submitButton, false, 'ساخت حساب')
           showNotice(alertBox, 'error', 'ارتباط برقرار نشد', 'مشکلی پیش آمد. لطفاً دوباره تلاش کنید.')
         })
     })
-
-    /* step 2 — verify OTP */
 
     if (otpForm) {
       otpForm.addEventListener('submit', function (event) {
@@ -1031,61 +850,37 @@
           return
         }
 
-        if (otpAttempts >= MAX_OTP_ATTEMPTS) {
-          setOtpError('تعداد تلاش‌ها تمام شد. برای دریافت کد جدید، «ارسال مجدد» را بزنید.')
-          if (otpSubmit) otpSubmit.disabled = true
-          return
-        }
-
         setBusy(otpSubmit, true, 'در حال تأیید…')
 
-        wait(460)
-          .then(function () {
-            var accounts = readAccounts()
-            var account = accounts.filter(function (item) {
-              return (
-                normalizeMobile(item.mobile) === pendingMobile && item.status === 'PENDING_VERIFICATION'
-              )
-            })[0]
-
-            if (!account) {
-              setOtpError('حساب در انتظار تأیید پیدا نشد. شماره را دوباره بررسی کنید.')
+        apiRequest('/api/v1/auth/verify-otp', {
+          method: 'POST',
+          body: JSON.stringify({ mobile: pendingMobile, code: code }),
+        })
+          .then(function (resp) {
+            if (!resp.ok) {
+              var data = resp.data || {}
               setBusy(otpSubmit, false, 'تأیید و ادامه')
-              return
-            }
-
-            if (code !== DEMO_OTP) {
-              otpAttempts += 1
-              var left = MAX_OTP_ATTEMPTS - otpAttempts
-
-              if (left <= 0) {
-                setOtpError('تعداد تلاش‌ها تمام شد. برای دریافت کد جدید، «ارسال مجدد» را بزنید.')
+              setOtpError(data.message || 'کد تأیید درست نیست.')
+              if (resp.status === 429 || data.attemptsLeft === 0) {
                 if (otpSubmit) otpSubmit.disabled = true
-              } else {
-                setOtpError('کد تأیید درست نیست. ' + toFaDigits(left) + ' تلاش دیگر باقی مانده است.')
               }
-
-              setBusy(otpSubmit, false, 'تأیید و ادامه')
               clearOtpInputs(true)
               focusOtp(0)
               return
             }
 
-            account.status = 'ACTIVE'
-            saveAccounts(accounts)
-            openSession(account, false)
-
+            var user = resp.data.user || {}
             markDone(otpSubmit, 'حساب فعال شد؛ انتقال به داشبورد')
             showNotice(
               otpAlert,
               'success',
-              'خوش آمدید، ' + (account.fullName || 'همراه بارینو'),
+              'خوش آمدید، ' + (user.fullName || 'همراه بارینو'),
               'حساب شما فعال شد. در حال باز کردن دفتر بار شما…'
             )
 
             window.setTimeout(function () {
               window.location.href = 'dashboard.html'
-            }, 680)
+            }, 260)
           })
           .catch(function () {
             setBusy(otpSubmit, false, 'تأیید و ادامه')
@@ -1094,24 +889,14 @@
       })
     }
 
-    /* deep link from the login page: register.html?verify=09... */
-
     try {
       var params = new URLSearchParams(window.location.search)
       var verifyMobile = params.get('verify')
-
-      if (verifyMobile) {
-        var target = readAccounts().filter(function (account) {
-          return (
-            normalizeMobile(account.mobile) === normalizeMobile(verifyMobile) &&
-            account.status === 'PENDING_VERIFICATION'
-          )
-        })[0]
-
-        if (target) showOtpStep(normalizeMobile(target.mobile))
+      if (verifyMobile && isValidMobile(verifyMobile)) {
+        showOtpStep(normalizeMobile(verifyMobile))
       }
     } catch (error) {
-      /* URLSearchParams unavailable — ignore the deep link */
+      /* ignore */
     }
   }
 

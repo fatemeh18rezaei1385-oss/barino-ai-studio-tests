@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "build": "node --check server.js && node --check agentic-scheduling-blueprint/standalone/assets/auth.js && node --check agentic-scheduling-blueprint/standalone/assets/app.js",
-    "lint": "node --check server.js && node --check agentic-scheduling-blueprint/standalone/assets/auth.js && node --check agentic-scheduling-blueprint/standalone/assets/app.js",
+    "build": "node --check server.js && node --check backend/db.js && node --check backend/security.js && node --check backend/rbac.js && node --check backend/serializers.js && node --check backend/routes/auth.js && node --check backend/routes/users.js && node --check backend/routes/admin.js && node --check backend/routes/distributions.js && node --check backend/routes/cheques.js && node --check backend/routes/directory.js && node --check agentic-scheduling-blueprint/standalone/assets/auth.js && node --check agentic-scheduling-blueprint/standalone/assets/app.js",
+    "lint": "node --check server.js && node --check backend/db.js && node --check backend/security.js && node --check backend/rbac.js && node --check backend/serializers.js && node --check backend/routes/auth.js && node --check backend/routes/users.js && node --check backend/routes/admin.js && node --check backend/routes/distributions.js && node --check backend/routes/cheques.js && node --check backend/routes/directory.js && node --check agentic-scheduling-blueprint/standalone/assets/auth.js && node --check agentic-scheduling-blueprint/standalone/assets/app.js",
     "test:e2e": "playwright test"
   },
   "dependencies": {

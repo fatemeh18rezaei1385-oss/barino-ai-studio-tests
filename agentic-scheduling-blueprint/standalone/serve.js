@@ -10,11 +10,12 @@
  *   node serve.js 8080       # custom port
  */
 
-const http = require('node:http')
-const fs = require('node:fs')
-const path = require('node:path')
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const root = __dirname
+const root = path.dirname(fileURLToPath(import.meta.url))
 const port = Number(process.argv[2] || 4173)
 
 const contentTypes = {

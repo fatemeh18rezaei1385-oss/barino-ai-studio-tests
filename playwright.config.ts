@@ -13,7 +13,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
+  workers: 1,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:3100',
@@ -38,8 +38,11 @@ export default defineConfig({
     url: 'http://127.0.0.1:3100/login.html',
     env: {
       PORT: '3100',
+      BARINO_DB_PATH: './data/barino-e2e.sqlite',
+      BARINO_EVIDENCE_DIR: './data/evidence-e2e',
+      BARINO_E2E_ISOLATION: '1',
     },
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 30_000,
   },
 })

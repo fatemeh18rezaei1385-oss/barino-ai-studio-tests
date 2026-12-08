@@ -1,19 +1,16 @@
 /* ==========================================================================
    Barino — Three-role Wholesale Distribution Workspace Runtime
-   Dependency-free RTL runtime for standalone/dashboard.html.
-   Note: Demo data & sessions are persisted locally in browser storage.
+   API-connected RTL runtime for standalone/dashboard.html backed by SQLite
+   & RBAC (/api/v1/*). No mock data or credentials stored in browser storage.
    ========================================================================== */
 ;(function () {
   'use strict'
-
-  var SESSION_KEY = 'barino.demo.session.v1'
-  var WORKSPACE_KEY = 'barino.demo.workspace.v1'
-  var DEMO_DELIVERY_OTP = '123456'
 
   var ROLE_LABELS = {
     WHOLESALE_OWNER: 'صاحب عمده‌فروشی',
     DRIVER: 'راننده',
     SHOPKEEPER: 'مغازه‌دار',
+    INTERNAL_OPS: 'اپراتور داخلی',
   }
 
   var HERO_COPIES = {
@@ -34,6 +31,7 @@
     DELIVERED: { label: 'تحویل‌شده', cls: 'delivered' },
     DELIVERED_WITH_DISCREPANCY: { label: 'تحویل با اختلاف', cls: 'discrepancy' },
     FAILED: { label: 'تحویل ناموفق', cls: 'failed' },
+    CANCELLED: { label: 'لغوشده', cls: 'failed' },
   }
 
   var CHEQUE_STATUS_META = {
@@ -41,6 +39,7 @@
     IN_COLLECTION: { label: 'در جریان وصول', cls: 'collection' },
     CLEARED: { label: 'پاس‌شده', cls: 'cleared' },
     BOUNCED: { label: 'برگشت‌خورده', cls: 'bounced' },
+    CANCELLED: { label: 'لغوشده', cls: 'failed' },
   }
 
   /* ------------------------------------------------------------------- utils */
@@ -106,32 +105,17 @@
     return toFaDigits(formatted) + ' ریال'
   }
 
-  function currentTimeLabel() {
-    var now = new Date()
-    var hh = ('0' + now.getHours()).slice(-2)
-    var mm = ('0' + now.getMinutes()).slice(-2)
-    return '۱۴۰۵/۰۹/۱۱ · ' + toFaDigits(hh + ':' + mm)
-  }
-
-  function makeSealHash(seedText) {
-    var hash = 2166136261
-    for (var i = 0; i < seedText.length; i += 1) {
-      hash ^= seedText.charCodeAt(i)
-      hash = (hash * 16777619) >>> 0
+  function formatTodayJalaliHeader() {
+    try {
+      return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      }).format(new Date())
+    } catch (e) {
+      return 'چهارشنبه ۱۱ آذر ۱۴۰۵'
     }
-    var hex = ('00000000' + hash.toString(16)).slice(-8)
-    return 'sha256-' + hex + '…barino'
-  }
-
-  function makeSampleSignatureSvgDataUrl() {
-    var svg =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="110" viewBox="0 0 320 110">' +
-      '<rect width="320" height="110" fill="#ffffff"/>' +
-      '<path d="M36 74 C58 32, 74 88, 96 52 C112 28, 128 82, 154 58 C178 36, 198 76, 232 48 C252 34, 272 58, 286 44" ' +
-      'fill="none" stroke="#08574f" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>' +
-      '<line x1="28" y1="88" x2="292" y2="88" stroke="#cbd8d3" stroke-width="1.2" stroke-dasharray="4 4"/>' +
-      '</svg>'
-    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
   }
 
   function makeSamplePhotoDataUrl(kind, code) {
@@ -153,468 +137,36 @@
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
   }
 
-  /* ----------------------------------------------------------------- session */
-
-  function readSession() {
-    try {
-      var raw = window.sessionStorage.getItem(SESSION_KEY) || window.localStorage.getItem(SESSION_KEY)
-      if (!raw) return null
-      var parsed = JSON.parse(raw)
-      if (!parsed || !parsed.user || !parsed.user.id) return null
-      return parsed
-    } catch (e) {
-      return null
-    }
-  }
-
-  function clearSession() {
-    try {
-      window.sessionStorage.removeItem(SESSION_KEY)
-      window.localStorage.removeItem(SESSION_KEY)
-    } catch (e) {
-      /* ignore */
-    }
-  }
-
-  /* --------------------------------------------------------------- demo store */
-
-  function createSeedWorkspace() {
-    return {
-      version: 1,
-      shops: [
-        {
-          id: 'shop_ahmadi',
-          name: 'سوپرمارکت احمدی',
-          ownerName: 'حسین احمدی',
-          mobile: '09127654321',
-          address: 'تهران، خیابان ولیعصر، کوچه بهار، پلاک ۱۲',
+  function apiRequest(url, options) {
+    var opts = Object.assign(
+      {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Barino-Web',
         },
-        {
-          id: 'shop_alborz',
-          name: 'سوپرمارکت البرز',
-          ownerName: 'علی رضایی',
-          mobile: '09129876543',
-          address: 'تهران، بلوار کشاورز، نبش خیابان فلسطین، پلاک ۴۸',
-        },
-        {
-          id: 'shop_negin',
-          name: 'فروشگاه نگین',
-          ownerName: 'مهدی ناصری',
-          mobile: '09123334455',
-          address: 'تهران، خیابان انقلاب، نرسیده به میدان فردوسی، پلاک ۹۱',
-        },
-      ],
-      products: [
-        { id: 'prd_oil', name: 'کارتن روغن سرخ‌کردنی', unit: 'کارتن', unitPrice: 1450000 },
-        { id: 'prd_rice', name: 'کیسه برنج هاشمی ۱۰ کیلویی', unit: 'کیسه', unitPrice: 1200000 },
-        { id: 'prd_pasta', name: 'کارتن ماکارونی ۷۰۰ گرمی', unit: 'کارتن', unitPrice: 680000 },
-        { id: 'prd_tea', name: 'بسته چای ممتاز ۵۰۰ گرمی', unit: 'بسته', unitPrice: 420000 },
-        { id: 'prd_milk', name: 'شیر پاستوریزه کم‌چرب (شانه)', unit: 'شانه', unitPrice: 310000 },
-      ],
-      drivers: [
-        {
-          id: 'drv_karimi',
-          name: 'رضا کریمی',
-          mobile: '09351234567',
-          vehicle: 'وانت نیسان آبی',
-          plate: '۴۵ ب ۷۱۲ ایران ۱۱',
-          capacityLabel: '۲ تن',
-          status: 'ACTIVE',
-        },
-        {
-          id: 'drv_hosseini',
-          name: 'مسعود حسینی',
-          mobile: '09195556677',
-          vehicle: 'کامیونت ایسوزو ۶ تن',
-          plate: '۲۸ ع ۳۱۹ ایران ۴۴',
-          capacityLabel: '۶ تن',
-          status: 'ACTIVE',
-        },
-      ],
-      distributions: [
-        {
-          id: 'dist_101',
-          code: 'BRN-1405-101',
-          dateJalali: '۱۴۰۵/۰۹/۱۱',
-          monthKey: '۱۴۰۵/۰۹',
-          isToday: true,
-          wholesalerName: 'پخش محمدی',
-          wholesalerMobile: '09121234567',
-          shopId: 'shop_ahmadi',
-          shopName: 'سوپرمارکت احمدی',
-          shopMobile: '09127654321',
-          shopAddress: 'تهران، خیابان ولیعصر، کوچه بهار، پلاک ۱۲',
-          driverId: 'drv_karimi',
-          driverName: 'رضا کریمی',
-          driverMobile: '09351234567',
-          routeOrder: 1,
-          status: 'EN_ROUTE',
-          dispatchMode: 'MANUAL',
-          rateLocked: true,
-          deliveryFee: 1850000,
-          items: [
-            { name: 'کارتن روغن سرخ‌کردنی', unit: 'کارتن', plannedQty: 10, deliveredQty: null, unitPrice: 1450000 },
-            { name: 'کیسه برنج هاشمی ۱۰ کیلویی', unit: 'کیسه', plannedQty: 5, deliveredQty: null, unitPrice: 1200000 },
-          ],
-          discrepancyReason: '',
-          discrepancyNote: '',
-          timeline: [
-            { label: 'ثبت لیست توزیع توسط عمده‌فروش', at: '۱۴۰۵/۰۹/۱۱ · ۰۸:۱۰' },
-            { label: 'تخصیص به راننده (رضا کریمی)', at: '۱۴۰۵/۰۹/۱۱ · ۰۸:۲۵' },
-            { label: 'بارگیری از انبار مرکزی', at: '۱۴۰۵/۰۹/۱۱ · ۰۹:۰۰' },
-            { label: 'در مسیر مغازه', at: '۱۴۰۵/۰۹/۱۱ · ۰۹:۱۵' },
-          ],
-          proof: null,
-        },
-        {
-          id: 'dist_102',
-          code: 'BRN-1405-102',
-          dateJalali: '۱۴۰۵/۰۹/۱۱',
-          monthKey: '۱۴۰۵/۰۹',
-          isToday: true,
-          wholesalerName: 'پخش محمدی',
-          wholesalerMobile: '09121234567',
-          shopId: 'shop_alborz',
-          shopName: 'سوپرمارکت البرز',
-          shopMobile: '09129876543',
-          shopAddress: 'تهران، بلوار کشاورز، نبش خیابان فلسطین، پلاک ۴۸',
-          driverId: 'drv_karimi',
-          driverName: 'رضا کریمی',
-          driverMobile: '09351234567',
-          routeOrder: 2,
-          status: 'ASSIGNED',
-          dispatchMode: 'AUTO_EXTENSIBLE',
-          rateLocked: true,
-          deliveryFee: 1400000,
-          items: [
-            { name: 'کارتن ماکارونی ۷۰۰ گرمی', unit: 'کارتن', plannedQty: 8, deliveredQty: null, unitPrice: 680000 },
-            { name: 'بسته چای ممتاز ۵۰۰ گرمی', unit: 'بسته', plannedQty: 12, deliveredQty: null, unitPrice: 420000 },
-          ],
-          discrepancyReason: '',
-          discrepancyNote: '',
-          timeline: [
-            { label: 'ثبت لیست توزیع توسط عمده‌فروش', at: '۱۴۰۵/۰۹/۱۱ · ۰۸:۳۰' },
-            { label: 'تخصیص به راننده (رضا کریمی)', at: '۱۴۰۵/۰۹/۱۱ · ۰۸:۴۵' },
-          ],
-          proof: null,
-        },
-        {
-          id: 'dist_103',
-          code: 'BRN-1405-103',
-          dateJalali: '۱۴۰۵/۰۹/۱۰',
-          monthKey: '۱۴۰۵/۰۹',
-          isToday: false,
-          wholesalerName: 'پخش محمدی',
-          wholesalerMobile: '09121234567',
-          shopId: 'shop_negin',
-          shopName: 'فروشگاه نگین',
-          shopMobile: '09123334455',
-          shopAddress: 'تهران، خیابان انقلاب، نرسیده به میدان فردوسی، پلاک ۹۱',
-          driverId: 'drv_karimi',
-          driverName: 'رضا کریمی',
-          driverMobile: '09351234567',
-          routeOrder: 3,
-          status: 'DELIVERED_WITH_DISCREPANCY',
-          dispatchMode: 'MANUAL',
-          rateLocked: true,
-          deliveryFee: 1650000,
-          items: [
-            { name: 'کارتن روغن سرخ‌کردنی', unit: 'کارتن', plannedQty: 6, deliveredQty: 5, unitPrice: 1450000 },
-            { name: 'شیر پاستوریزه کم‌چرب (شانه)', unit: 'شانه', plannedQty: 10, deliveredQty: 10, unitPrice: 310000 },
-          ],
-          discrepancyReason: 'کسری در بارگیری',
-          discrepancyNote: 'یک کارتن روغن در انبار جا مانده بود و در فاکتور کسر شد.',
-          timeline: [
-            { label: 'ثبت لیست توزیع توسط عمده‌فروش', at: '۱۴۰۵/۰۹/۱۰ · ۰۹:۰۰' },
-            { label: 'بارگیری و حرکت', at: '۱۴۰۵/۰۹/۱۰ · ۰۹:۴۰' },
-            { label: 'تحویل با ثبت اختلاف و امضای دستی مغازه‌دار', at: '۱۴۰۵/۰۹/۱۰ · ۱۱:۲۰' },
-          ],
-          proof: {
-            signerName: 'مهدی ناصری',
-            otpVerified: true,
-            deliveredAt: '۱۴۰۵/۰۹/۱۰ · ۱۱:۲۰',
-            signatureDataUrl: makeSampleSignatureSvgDataUrl(),
-            cargoPhotoUrl: makeSamplePhotoDataUrl('cargo', 'BRN-1405-103'),
-            receiptPhotoUrl: makeSamplePhotoDataUrl('receipt', 'BRN-1405-103'),
-            sealHash: makeSealHash('BRN-1405-103|5|10'),
-          },
-        },
-        {
-          id: 'dist_104',
-          code: 'BRN-1405-104',
-          dateJalali: '۱۴۰۵/۰۹/۱۱',
-          monthKey: '۱۴۰۵/۰۹',
-          isToday: true,
-          wholesalerName: 'پخش محمدی',
-          wholesalerMobile: '09121234567',
-          shopId: 'shop_ahmadi',
-          shopName: 'سوپرمارکت احمدی',
-          shopMobile: '09127654321',
-          shopAddress: 'تهران، خیابان ولیعصر، کوچه بهار، پلاک ۱۲',
-          driverId: '',
-          driverName: 'تخصیص‌نشده',
-          driverMobile: '',
-          routeOrder: 4,
-          status: 'PENDING',
-          dispatchMode: 'MANUAL',
-          rateLocked: true,
-          deliveryFee: 950000,
-          items: [{ name: 'شیر پاستوریزه کم‌چرب (شانه)', unit: 'شانه', plannedQty: 15, deliveredQty: null, unitPrice: 310000 }],
-          discrepancyReason: '',
-          discrepancyNote: '',
-          timeline: [{ label: 'ثبت لیست توزیع توسط عمده‌فروش (در انتظار تخصیص راننده)', at: '۱۴۰۵/۰۹/۱۱ · ۱۰:۰۰' }],
-          proof: null,
-        },
-        {
-          id: 'dist_105',
-          code: 'BRN-1405-105',
-          dateJalali: '۱۴۰۵/۰۹/۰۹',
-          monthKey: '۱۴۰۵/۰۹',
-          isToday: false,
-          wholesalerName: 'پخش محمدی',
-          wholesalerMobile: '09121234567',
-          shopId: 'shop_ahmadi',
-          shopName: 'سوپرمارکت احمدی',
-          shopMobile: '09127654321',
-          shopAddress: 'تهران، خیابان ولیعصر، کوچه بهار، پلاک ۱۲',
-          driverId: 'drv_hosseini',
-          driverName: 'مسعود حسینی',
-          driverMobile: '09195556677',
-          routeOrder: 5,
-          status: 'DELIVERED',
-          dispatchMode: 'MANUAL',
-          rateLocked: true,
-          deliveryFee: 1100000,
-          items: [
-            { name: 'کارتن ماکارونی ۷۰۰ گرمی', unit: 'کارتن', plannedQty: 12, deliveredQty: 12, unitPrice: 680000 },
-            { name: 'بسته چای ممتاز ۵۰۰ گرمی', unit: 'بسته', plannedQty: 8, deliveredQty: 8, unitPrice: 420000 },
-          ],
-          discrepancyReason: '',
-          discrepancyNote: '',
-          timeline: [
-            { label: 'ثبت لیست توزیع توسط عمده‌فروش', at: '۱۴۰۵/۰۹/۰۹ · ۰۸:۳۰' },
-            { label: 'تخصیص به راننده (مسعود حسینی)', at: '۱۴۰۵/۰۹/۰۹ · ۰۹:۰۰' },
-            { label: 'تحویل کامل با امضای دستی مغازه‌دار', at: '۱۴۰۵/۰۹/۰۹ · ۱۲:۱۵' },
-          ],
-          proof: {
-            signerName: 'حسین احمدی',
-            otpVerified: true,
-            deliveredAt: '۱۴۰۵/۰۹/۰۹ · ۱۲:۱۵',
-            signatureDataUrl: makeSampleSignatureSvgDataUrl(),
-            cargoPhotoUrl: makeSamplePhotoDataUrl('cargo', 'BRN-1405-105'),
-            receiptPhotoUrl: makeSamplePhotoDataUrl('receipt', 'BRN-1405-105'),
-            sealHash: makeSealHash('BRN-1405-105|12|8'),
-          },
-        },
-      ],
-      cheques: [
-        {
-          id: 'chq_98123456',
-          serial: '98123456',
-          bank: 'بانک ملت',
-          amount: 150000000,
-          issueDate: '۱۴۰۵/۰۸/۰۷',
-          dueDate: '۱۴۰۵/۰۹/۱۴',
-          daysUntilDue: 3,
-          shopId: 'shop_ahmadi',
-          shopName: 'سوپرمارکت احمدی',
-          shopMobile: '09127654321',
-          wholesalerName: 'پخش محمدی',
-          status: 'IN_COLLECTION',
-          bouncedReason: '',
-          shopkeeperConfirmed: true,
-          reminders: [],
-          events: [
-            { label: 'ثبت چک دریافتی (۱۵۰٬۰۰۰٬۰۰۰ ریال)', at: '۱۴۰۵/۰۸/۰۷ · ۱۴:۱۰' },
-            { label: 'ارائه به بانک (در جریان وصول)', at: '۱۴۰۵/۰۹/۱۱ · ۰۹:۰۰' },
-          ],
-        },
-        {
-          id: 'chq_44556677',
-          serial: '44556677',
-          bank: 'بانک صادرات',
-          amount: 85000000,
-          issueDate: '۱۴۰۵/۰۷/۳۰',
-          dueDate: '۱۴۰۵/۰۹/۰۲',
-          daysUntilDue: -9,
-          shopId: 'shop_negin',
-          shopName: 'فروشگاه نگین',
-          shopMobile: '09123334455',
-          wholesalerName: 'پخش محمدی',
-          status: 'CLEARED',
-          bouncedReason: '',
-          shopkeeperConfirmed: true,
-          reminders: ['۱۴۰۵/۰۸/۲۹ · یادآوری سررسید به فروشگاه نگین'],
-          events: [
-            { label: 'ثبت چک دریافتی', at: '۱۴۰۵/۰۷/۳۰ · ۱۱:۲۰' },
-            { label: 'پاس‌شدن چک در بانک (CLEARED)', at: '۱۴۰۵/۰۹/۰۲ · ۱۶:۰۰' },
-          ],
-        },
-        {
-          id: 'chq_77889900',
-          serial: '77889900',
-          bank: 'بانک ملی',
-          amount: 62000000,
-          issueDate: '۱۴۰۵/۰۷/۱۸',
-          dueDate: '۱۴۰۵/۰۸/۲۸',
-          daysUntilDue: -14,
-          shopId: 'shop_alborz',
-          shopName: 'سوپرمارکت البرز',
-          shopMobile: '09129876543',
-          wholesalerName: 'پخش محمدی',
-          status: 'BOUNCED',
-          bouncedReason: 'کسری موجودی حساب در تاریخ سررسید',
-          shopkeeperConfirmed: false,
-          reminders: ['۱۴۰۵/۰۸/۲۵ · یادآوری سررسید به سوپرمارکت البرز'],
-          events: [
-            { label: 'ثبت چک دریافتی', at: '۱۴۰۵/۰۷/۱۸ · ۱۳:۰۰' },
-            { label: 'برگشت‌خوردن چک (BOUNCED): کسری موجودی', at: '۱۴۰۵/۰۸/۲۸ · ۱۵:۴۰' },
-          ],
-        },
-        {
-          id: 'chq_55667788',
-          serial: '55667788',
-          bank: 'بانک تجارت',
-          amount: 95000000,
-          issueDate: '۱۴۰۵/۰۹/۱۰',
-          dueDate: '۱۴۰۵/۰۹/۲۵',
-          daysUntilDue: 14,
-          shopId: 'shop_ahmadi',
-          shopName: 'سوپرمارکت احمدی',
-          shopMobile: '09127654321',
-          wholesalerName: 'پخش محمدی',
-          status: 'REGISTERED',
-          bouncedReason: '',
-          shopkeeperConfirmed: false,
-          reminders: [],
-          events: [{ label: 'ثبت چک جدید توسط عمده‌فروش', at: '۱۴۰۵/۰۹/۱۰ · ۱۶:۲۰' }],
-        },
-      ],
-    }
-  }
-
-  function loadWorkspace() {
-    try {
-      var raw = window.localStorage.getItem(WORKSPACE_KEY)
-      if (!raw) {
-        var seeded = createSeedWorkspace()
-        saveWorkspace(seeded)
-        return seeded
-      }
-      var parsed = JSON.parse(raw)
-      if (!parsed || !Array.isArray(parsed.distributions) || !Array.isArray(parsed.cheques)) {
-        var reset = createSeedWorkspace()
-        saveWorkspace(reset)
-        return reset
-      }
-      return parsed
-    } catch (e) {
-      return createSeedWorkspace()
-    }
-  }
-
-  function saveWorkspace(store) {
-    try {
-      window.localStorage.setItem(WORKSPACE_KEY, JSON.stringify(store))
-    } catch (e) {
-      /* ignore */
-    }
-  }
-
-  /* Extensible Auto-Dispatch strategy hook (BF-10 / AGENTS.md §8.2) */
-  var DispatcherStrategy = {
-    suggestDriver: function (store) {
-      var activeDrivers = (store.drivers || []).filter(function (d) {
-        return d.status === 'ACTIVE'
+      },
+      options || {}
+    )
+    return window
+      .fetch(url, opts)
+      .then(function (response) {
+        return response
+          .json()
+          .catch(function () {
+            return {}
+          })
+          .then(function (data) {
+            if (response.status === 401) {
+              window.location.replace('login.html')
+            }
+            return { ok: response.ok, status: response.status, data: data || {} }
+          })
       })
-      if (!activeDrivers.length) return null
-
-      var scored = activeDrivers.map(function (driver) {
-        var openCount = (store.distributions || []).filter(function (d) {
-          return (
-            d.driverId === driver.id &&
-            d.status !== 'DELIVERED' &&
-            d.status !== 'DELIVERED_WITH_DISCREPANCY' &&
-            d.status !== 'FAILED'
-          )
-        }).length
-        return { driver: driver, openCount: openCount }
-      })
-
-      scored.sort(function (a, b) {
-        return a.openCount - b.openCount
-      })
-
-      return {
-        driver: scored[0].driver,
-        openCount: scored[0].openCount,
-        reason:
-          'پیشنهاد خودکار بر اساس کمترین بار کاری فعال (' +
-          toFaDigits(scored[0].openCount) +
-          ' ایستگاه باز) و خودروی آماده (' +
-          scored[0].driver.vehicle +
-          ')',
-      }
-    },
   }
 
-  /* ------------------------------------------------------------- role scopes */
-
-  function visibleDistributionsForUser(store, user) {
-    var all = store.distributions || []
-    if (user.accountType === 'WHOLESALE_OWNER') return all
-    if (user.accountType === 'DRIVER') {
-      var drvMobile = normalizeMobile(user.mobile)
-      var mine = all.filter(function (d) {
-        return normalizeMobile(d.driverMobile) === drvMobile
-      })
-      return mine.length ? mine : all.filter(function (d) { return Boolean(d.driverId) })
-    }
-    if (user.accountType === 'SHOPKEEPER') {
-      var shopMobile = normalizeMobile(user.mobile)
-      var myShop = all.filter(function (d) {
-        return normalizeMobile(d.shopMobile) === shopMobile
-      })
-      return myShop.length ? myShop : all
-    }
-    return all
-  }
-
-  function visibleChequesForUser(store, user) {
-    var all = store.cheques || []
-    if (user.accountType === 'WHOLESALE_OWNER') return all
-    if (user.accountType === 'SHOPKEEPER') {
-      var shopMobile = normalizeMobile(user.mobile)
-      var mine = all.filter(function (c) {
-        return normalizeMobile(c.shopMobile) === shopMobile
-      })
-      return mine.length ? mine : all
-    }
-    return []
-  }
-
-  function visibleShopsForUser(store, user) {
-    var allShops = store.shops || []
-    if (user.accountType === 'WHOLESALE_OWNER') return allShops
-    if (user.accountType === 'DRIVER') {
-      var dists = visibleDistributionsForUser(store, user)
-      var shopIds = {}
-      dists.forEach(function (d) {
-        if (d.shopId) shopIds[d.shopId] = true
-      })
-      var matched = allShops.filter(function (s) {
-        return shopIds[s.id]
-      })
-      return matched.length ? matched : allShops
-    }
-    var shopMobile = normalizeMobile(user.mobile)
-    var own = allShops.filter(function (s) {
-      return normalizeMobile(s.mobile) === shopMobile
-    })
-    return own.length ? own : allShops.slice(0, 1)
-  }
-
-  function tabsForRole(role) {
+  function tabsForRoleFallback(role) {
     if (role === 'WHOLESALE_OWNER') {
       return [
         { id: 'owner-distributions', label: 'لیست توزیع روزانه' },
@@ -664,22 +216,89 @@
     return '<span class="status-badge status-badge--' + escapeHtml(meta.cls) + '">' + escapeHtml(meta.label) + '</span>'
   }
 
-  /* ------------------------------------------------------------------- main */
+  /* ------------------------------------------------------------------- boot */
 
   function initDashboard() {
     if (!document.body.classList.contains('dash')) return
 
-    var session = readSession()
-    if (!session || !session.user) {
-      window.location.replace('login.html')
-      return
+    apiRequest('/api/v1/workspace')
+      .then(function (resp) {
+        if (!resp.ok || !resp.data || !resp.data.user) {
+          window.location.replace('login.html')
+          return
+        }
+        mountDashboard(resp.data)
+      })
+      .catch(function () {
+        window.location.replace('login.html')
+      })
+  }
+
+  function mountDashboard(workspacePayload) {
+    var user = workspacePayload.user
+    var menuConfig = workspacePayload.menuConfig || {}
+    var allowedSidebarItems = Array.isArray(menuConfig.sidebarItems)
+      ? menuConfig.sidebarItems
+      : user.accountType === 'DRIVER'
+        ? ['overview', 'distributions', 'route', 'delivery', 'shops', 'reports']
+        : ['overview', 'distributions', 'route', 'delivery', 'shops', 'cheques', 'reports']
+    var roleTabs =
+      Array.isArray(menuConfig.tabs) && menuConfig.tabs.length
+        ? menuConfig.tabs
+        : tabsForRoleFallback(user.accountType)
+
+    var name = user.fullName || 'کاربر بارینو'
+    var store = {
+      shops: workspacePayload.shops || [],
+      products: workspacePayload.products || [],
+      drivers: workspacePayload.drivers || [],
+      distributions: workspacePayload.distributions || [],
+      cheques: workspacePayload.cheques || [],
+    }
+    var activeSignatureCleanup = null
+
+    function upsertDistribution(dist) {
+      if (!dist || !dist.id) return
+      var idx = -1
+      for (var i = 0; i < store.distributions.length; i += 1) {
+        if (store.distributions[i].id === dist.id) {
+          idx = i
+          break
+        }
+      }
+      if (idx !== -1) store.distributions[idx] = dist
+      else store.distributions.unshift(dist)
     }
 
-    var user = session.user
-    var name = user.fullName || 'کاربر بارینو'
-    var store = loadWorkspace()
+    function upsertCheque(chq) {
+      if (!chq || !chq.id) return
+      var idx = -1
+      for (var i = 0; i < store.cheques.length; i += 1) {
+        if (store.cheques[i].id === chq.id) {
+          idx = i
+          break
+        }
+      }
+      if (idx !== -1) store.cheques[idx] = chq
+      else store.cheques.unshift(chq)
+    }
+
+    function visibleDistributions() {
+      return store.distributions || []
+    }
+
+    function visibleCheques() {
+      return user.accountType === 'DRIVER' ? [] : store.cheques || []
+    }
+
+    function visibleShops() {
+      return store.shops || []
+    }
 
     // Populate header & hero
+    var topbarDate = $('#topbar-date')
+    if (topbarDate) topbarDate.textContent = formatTodayJalaliHeader()
+
     var setName = $('#welcome-name')
     if (setName) setName.textContent = name.split(' ')[0] || name
 
@@ -693,7 +312,7 @@
     if (avatar) avatar.textContent = name.trim().charAt(0) || 'ب'
 
     var rolePill = $('#role-pill')
-    if (rolePill) rolePill.textContent = ROLE_LABELS[user.accountType] || 'کاربر بارینو'
+    if (rolePill) rolePill.textContent = ROLE_LABELS[user.accountType] || user.roleLabel || 'کاربر بارینو'
 
     var heroCopy = $('#hero-copy')
     if (heroCopy) {
@@ -704,16 +323,18 @@
       element.hidden = element.getAttribute('data-role') !== user.accountType
     })
 
-    var logout = $('#logout')
     function performLogout() {
-      clearSession()
-      window.location.replace('login.html')
+      apiRequest('/api/v1/auth/logout', { method: 'POST', body: '{}' }).finally(function () {
+        window.location.replace('login.html')
+      })
     }
+
+    var logout = $('#logout')
     if (logout) {
       logout.addEventListener('click', performLogout)
     }
 
-    // Populate sidebar user card & role-specific menu visibility
+    // Populate sidebar user card & RBAC role-based menu visibility
     var sbUserName = $('#sidebar-user-name')
     if (sbUserName) sbUserName.textContent = name
     var sbUserMobile = $('#sidebar-user-mobile')
@@ -721,11 +342,14 @@
     var sbAvatar = $('#sidebar-avatar')
     if (sbAvatar) sbAvatar.textContent = name.trim().charAt(0) || 'ب'
     var sbRoleLabel = $('#sidebar-role-label')
-    if (sbRoleLabel) sbRoleLabel.textContent = ROLE_LABELS[user.accountType] || 'کاربر بارینو'
+    if (sbRoleLabel) sbRoleLabel.textContent = ROLE_LABELS[user.accountType] || user.roleLabel || 'کاربر بارینو'
     var sbLogoutBtn = $('#sidebar-logout-btn')
     if (sbLogoutBtn) sbLogoutBtn.addEventListener('click', performLogout)
-    var sbChequesItem = $('#sidebar-item-cheques')
-    if (sbChequesItem) sbChequesItem.hidden = user.accountType === 'DRIVER'
+
+    $$('[data-sidebar-item]').forEach(function (btn) {
+      var itemKey = btn.getAttribute('data-sidebar-item')
+      btn.hidden = allowedSidebarItems.indexOf(itemKey) === -1
+    })
 
     var initialCollapsed = false
     try {
@@ -734,8 +358,6 @@
       initialCollapsed = false
     }
 
-    // Application state
-    var roleTabs = tabsForRole(user.accountType)
     var state = {
       activeTab: roleTabs[0].id,
       activeSidebarKey: 'overview',
@@ -758,6 +380,8 @@
       draftItems: [],
       distDraft: {
         shopName: '',
+        newShopMobile: '',
+        newShopAddress: '',
         pendingItemName: '',
         pendingItemQty: '10',
         selectedDriverId: '',
@@ -766,12 +390,12 @@
       deliveryDraft: null,
     }
 
-    var initialDists = visibleDistributionsForUser(store, user)
+    var initialDists = visibleDistributions()
     if (initialDists.length) state.selectedDistId = initialDists[0].id
-    var initialCheques = visibleChequesForUser(store, user)
+    var initialCheques = visibleCheques()
     if (initialCheques.length) state.selectedChequeId = initialCheques[0].id
     if (store.drivers && store.drivers.length) state.selectedDriverId = store.drivers[0].id
-    var initialShops = visibleShopsForUser(store, user)
+    var initialShops = visibleShops()
     if (initialShops.length) state.selectedShopId = initialShops[0].id
 
     var dashShell = $('#dash-shell')
@@ -813,14 +437,18 @@
       }
       state.deliveryDraft = {
         stopId: stop.id,
+        clientProofId: 'cpod_' + stop.id + '_' + Date.now().toString(36),
         qtys: (stop.items || []).map(function (it) {
           return it.deliveredQty == null ? Number(it.plannedQty) : Number(it.deliveredQty)
         }),
         discrepancyReason: stop.discrepancyReason || '',
         discrepancyNote: stop.discrepancyNote || '',
+        otpCode: stop.proof && stop.proof.otpVerified ? '123456' : '',
         otpVerified: Boolean(stop.proof && stop.proof.otpVerified),
         otpMessage: '',
         otpError: '',
+        failedReason: '',
+        showFailedBox: false,
         signerName: (stop.proof && stop.proof.signerName) || stop.shopName || '',
         cargoPhotoUrl: (stop.proof && stop.proof.cargoPhotoUrl) || '',
         receiptPhotoUrl: (stop.proof && stop.proof.receiptPhotoUrl) || '',
@@ -835,7 +463,7 @@
         state.activeTab = targetTab
         state.activeSidebarKey = sidebarKeyForTab(targetTab)
       }
-      var stop = (store.distributions || []).filter(function (d) {
+      var stop = visibleDistributions().filter(function (d) {
         return d.id === id
       })[0]
       resetDeliveryDraftForStop(stop)
@@ -852,8 +480,7 @@
       if (!q) return []
 
       var results = []
-      var dists = visibleDistributionsForUser(store, user)
-      dists.forEach(function (d) {
+      visibleDistributions().forEach(function (d) {
         var hay = normalizeSearch(
           [
             d.code,
@@ -899,8 +526,20 @@
         })
       }
 
-      var cheques = visibleChequesForUser(store, user)
-      cheques.forEach(function (c) {
+      visibleShops().forEach(function (s) {
+        var hay = normalizeSearch([s.name, s.ownerName, s.mobile, s.address].join(' '))
+        if (hay.indexOf(q) !== -1) {
+          results.push({
+            kind: 'SHOP',
+            id: s.id,
+            title: s.name,
+            subtitle: (s.ownerName || 'مغازه‌دار') + ' · ' + (s.address || ''),
+            typeLabel: 'مغازه',
+          })
+        }
+      })
+
+      visibleCheques().forEach(function (c) {
         var hay = normalizeSearch([c.serial, c.bank, c.shopName, c.amount, c.dueDate].join(' '))
         if (hay.indexOf(q) !== -1) {
           results.push({
@@ -976,6 +615,12 @@
           } else if (kind === 'DRIVER') {
             state.selectedDriverId = id
             state.activeTab = 'owner-drivers'
+            state.activeSidebarKey = sidebarKeyForTab(state.activeTab)
+            renderAll()
+            if (detailEl) detailEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+          } else if (kind === 'SHOP') {
+            state.selectedShopId = id
+            state.activeTab = 'shared-shops'
             state.activeSidebarKey = sidebarKeyForTab(state.activeTab)
             renderAll()
             if (detailEl) detailEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
@@ -1091,10 +736,97 @@
       sidebarBackdrop.addEventListener('click', closeMobileDrawer)
     }
 
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') {
+        closeMobileDrawer()
+        if (globalSearchResults && !globalSearchResults.hidden) {
+          globalSearchResults.hidden = true
+        }
+      }
+    })
+
+    function renderHeroKpis() {
+      var container = $('#hero-kpis')
+      if (!container) return
+      var dists = visibleDistributions()
+      var cheques = visibleCheques()
+      var items = []
+
+      if (user.accountType === 'WHOLESALE_OWNER') {
+        var todayCount = dists.filter(function (d) {
+          return d.isToday && d.status !== 'CANCELLED'
+        }).length
+        var diffOrFail = dists.filter(function (d) {
+          return d.status === 'DELIVERED_WITH_DISCREPANCY' || d.status === 'FAILED'
+        }).length
+        var actionCheques = cheques.filter(function (c) {
+          return (
+            c.status === 'IN_COLLECTION' ||
+            c.status === 'BOUNCED' ||
+            (c.daysUntilDue >= 0 && c.daysUntilDue <= 5 && c.status !== 'CLEARED')
+          )
+        }).length
+        items = [
+          { label: 'توزیع امروز', val: toFaDigits(todayCount) + ' مورد' },
+          { label: 'اختلاف / ناموفق', val: toFaDigits(diffOrFail) + ' مورد' },
+          { label: 'چک‌های نیازمند پیگیری', val: toFaDigits(actionCheques) + ' فقره' },
+        ]
+      } else if (user.accountType === 'DRIVER') {
+        var openStops = dists.filter(function (d) {
+          return (
+            d.status !== 'DELIVERED' &&
+            d.status !== 'DELIVERED_WITH_DISCREPANCY' &&
+            d.status !== 'FAILED' &&
+            d.status !== 'CANCELLED'
+          )
+        }).length
+        var doneStops = dists.filter(function (d) {
+          return d.status === 'DELIVERED' || d.status === 'DELIVERED_WITH_DISCREPANCY'
+        }).length
+        items = [
+          { label: 'کل ایستگاه‌ها', val: toFaDigits(dists.length) },
+          { label: 'باقی‌مانده مسیر', val: toFaDigits(openStops) },
+          { label: 'تحویل‌ثبت‌شده', val: toFaDigits(doneStops) },
+        ]
+      } else {
+        var incoming = dists.filter(function (d) {
+          return (
+            d.status !== 'DELIVERED' &&
+            d.status !== 'DELIVERED_WITH_DISCREPANCY' &&
+            d.status !== 'FAILED' &&
+            d.status !== 'CANCELLED'
+          )
+        }).length
+        var delivered = dists.filter(function (d) {
+          return d.status === 'DELIVERED' || d.status === 'DELIVERED_WITH_DISCREPANCY'
+        }).length
+        var pendingCheques = cheques.filter(function (c) {
+          return c.status !== 'CLEARED'
+        }).length
+        items = [
+          { label: 'بارهای در راه', val: toFaDigits(incoming) },
+          { label: 'تحویل‌شده', val: toFaDigits(delivered) },
+          { label: 'چک‌های فعال', val: toFaDigits(pendingCheques) },
+        ]
+      }
+
+      container.innerHTML = items
+        .map(function (k) {
+          return (
+            '<div class="hero-kpi-item"><span>' +
+            escapeHtml(k.label) +
+            '</span><strong>' +
+            escapeHtml(k.val) +
+            '</strong></div>'
+          )
+        })
+        .join('')
+    }
+
     function syncSidebarIndicators() {
-      var dists = visibleDistributionsForUser(store, user)
-      var cheques = visibleChequesForUser(store, user)
-      var shops = visibleShopsForUser(store, user)
+      var dists = visibleDistributions()
+      var cheques = visibleCheques()
+      var shops = visibleShops()
 
       var distBadge = $('#sidebar-badge-dist')
       if (distBadge) distBadge.textContent = toFaDigits(dists.length)
@@ -1105,7 +837,12 @@
           user.accountType === 'WHOLESALE_OWNER'
             ? (store.drivers || []).length
             : dists.filter(function (d) {
-                return d.status !== 'DELIVERED' && d.status !== 'DELIVERED_WITH_DISCREPANCY'
+                return (
+                  d.status !== 'DELIVERED' &&
+                  d.status !== 'DELIVERED_WITH_DISCREPANCY' &&
+                  d.status !== 'FAILED' &&
+                  d.status !== 'CANCELLED'
+                )
               }).length
         routeBadge.textContent = toFaDigits(routeCount)
       }
@@ -1118,7 +855,9 @@
 
       var activeKey = state.activeSidebarKey || sidebarKeyForTab(state.activeTab)
       $$('[data-sidebar-item]').forEach(function (btn) {
-        var isCurr = btn.getAttribute('data-sidebar-item') === activeKey
+        var itemKey = btn.getAttribute('data-sidebar-item')
+        btn.hidden = allowedSidebarItems.indexOf(itemKey) === -1
+        var isCurr = itemKey === activeKey
         btn.classList.toggle('is-active', isCurr)
         if (isCurr) btn.setAttribute('aria-current', 'page')
         else btn.removeAttribute('aria-current')
@@ -1138,12 +877,12 @@
       }
       var crumbTitle = $('#topbar-section-title')
       if (crumbTitle) {
-        crumbTitle.textContent =
-          activeKey === 'overview' ? 'نمای کلی' : titleMap[state.activeTab] || 'داشبورد'
+        crumbTitle.textContent = activeKey === 'overview' ? 'نمای کلی' : titleMap[state.activeTab] || 'داشبورد'
       }
     }
 
     function handleSidebarNavigation(key) {
+      if (allowedSidebarItems.indexOf(key) === -1) return
       hideNotice()
       state.activeSidebarKey = key
       closeMobileDrawer()
@@ -1176,12 +915,17 @@
           state.listFilter = 'INCOMING'
         }
       } else if (key === 'delivery') {
-        var visibleDists = visibleDistributionsForUser(store, user)
+        var visibleDists = visibleDistributions()
         if (user.accountType === 'DRIVER') {
           state.activeTab = 'driver-delivery'
           state.listFilter = 'ALL'
           var firstPending = visibleDists.filter(function (d) {
-            return d.status !== 'DELIVERED' && d.status !== 'DELIVERED_WITH_DISCREPANCY'
+            return (
+              d.status !== 'DELIVERED' &&
+              d.status !== 'DELIVERED_WITH_DISCREPANCY' &&
+              d.status !== 'FAILED' &&
+              d.status !== 'CANCELLED'
+            )
           })[0]
           if (firstPending) {
             state.selectedDistId = firstPending.id
@@ -1258,15 +1002,11 @@
       layoutEl.classList.remove('is-full')
       detailEl.hidden = false
 
-      var dists = visibleDistributionsForUser(store, user)
+      var dists = visibleDistributions()
       var q = normalizeSearch(state.listSearch)
       var filtered = dists.filter(function (d) {
         if (state.listFilter === 'DISCREPANCY' && d.status !== 'DELIVERED_WITH_DISCREPANCY') return false
-        if (
-          state.listFilter !== 'ALL' &&
-          state.listFilter !== 'DISCREPANCY' &&
-          d.status !== state.listFilter
-        ) {
+        if (state.listFilter !== 'ALL' && state.listFilter !== 'DISCREPANCY' && d.status !== state.listFilter) {
           return false
         }
         if (!q) return true
@@ -1297,10 +1037,20 @@
 
       var formHtml = ''
       if (state.showNewDistForm) {
+        var typedShopNorm = normalizeSearch(state.distDraft.shopName)
+        var shopMatchedInStore = (store.shops || []).some(function (s) {
+          return (
+            normalizeSearch(s.name) === typedShopNorm ||
+            (normalizeSearch(s.name).indexOf(typedShopNorm) !== -1 && typedShopNorm.length > 0)
+          )
+        })
         var shopOptionsHtml = (store.shops || [])
           .map(function (s) {
+            var isPicked = normalizeSearch(s.name) === typedShopNorm
             return (
-              '<button type="button" class="filter-pill" role="option" data-pick-shop="' +
+              '<button type="button" class="filter-pill' +
+              (isPicked ? ' is-active' : '') +
+              '" role="option" data-pick-shop="' +
               escapeHtml(s.name) +
               '">' +
               escapeHtml(s.name) +
@@ -1370,7 +1120,19 @@
           '" />' +
           '<div class="filter-pills" role="listbox" aria-label="فهرست مغازه‌داران">' +
           shopOptionsHtml +
-          '</div></div>' +
+          '</div>' +
+          '<div class="form-grid" id="dist-new-shop-extra" style="margin-top:8px"' +
+          (!shopMatchedInStore && typedShopNorm ? '' : ' hidden') +
+          '>' +
+          '<div><label class="field-label" for="dist-new-shop-mobile">موبایل مغازه جدید (اختیاری)</label>' +
+          '<input id="dist-new-shop-mobile" class="field-control" type="text" inputmode="tel" dir="ltr" placeholder="0912..." value="' +
+          escapeHtml(state.distDraft.newShopMobile || '') +
+          '" /></div>' +
+          '<div><label class="field-label" for="dist-new-shop-address">نشانی مغازه جدید (اختیاری)</label>' +
+          '<input id="dist-new-shop-address" class="field-control" type="text" placeholder="خیابان، کوچه، پلاک…" value="' +
+          escapeHtml(state.distDraft.newShopAddress || '') +
+          '" /></div></div>' +
+          '</div>' +
           '<div class="item-builder-row">' +
           '<div><label class="field-label" for="dist-item-name">نام کالا</label>' +
           '<input id="dist-item-name" class="field-control" type="text" list="barino-products-list" placeholder="مثلاً کارتن روغن سرخ‌کردنی" value="' +
@@ -1473,7 +1235,6 @@
         rowsHtml +
         '</div></div>'
 
-      // Bindings
       var newBtn = $('#btn-new-distribution', primaryEl)
       if (newBtn) {
         newBtn.addEventListener('click', function () {
@@ -1488,9 +1249,30 @@
         cancelBtn.addEventListener('click', function () {
           state.showNewDistForm = false
           state.draftItems = []
-          state.distDraft = { shopName: '', pendingItemName: '', pendingItemQty: '10', selectedDriverId: '' }
+          state.distDraft = {
+            shopName: '',
+            newShopMobile: '',
+            newShopAddress: '',
+            pendingItemName: '',
+            pendingItemQty: '10',
+            selectedDriverId: '',
+          }
           state.autoDispatchSuggestion = null
           renderOwnerDistributions()
+        })
+      }
+
+      function syncNewShopExtraVisibility(value) {
+        var norm = normalizeSearch(value)
+        var extraEl = $('#dist-new-shop-extra', primaryEl)
+        var matched =
+          norm.length > 0 &&
+          (store.shops || []).some(function (s) {
+            return normalizeSearch(s.name).indexOf(norm) !== -1
+          })
+        if (extraEl) extraEl.hidden = !norm || matched
+        $$('[data-pick-shop]', primaryEl).forEach(function (c) {
+          c.classList.toggle('is-active', normalizeSearch(c.getAttribute('data-pick-shop') || '') === norm)
         })
       }
 
@@ -1498,6 +1280,19 @@
       if (shopDraftInp) {
         shopDraftInp.addEventListener('input', function () {
           state.distDraft.shopName = shopDraftInp.value
+          syncNewShopExtraVisibility(shopDraftInp.value)
+        })
+      }
+      var newShopMobInp = $('#dist-new-shop-mobile', primaryEl)
+      if (newShopMobInp) {
+        newShopMobInp.addEventListener('input', function () {
+          state.distDraft.newShopMobile = newShopMobInp.value
+        })
+      }
+      var newShopAddrInp = $('#dist-new-shop-address', primaryEl)
+      if (newShopAddrInp) {
+        newShopAddrInp.addEventListener('input', function () {
+          state.distDraft.newShopAddress = newShopAddrInp.value
         })
       }
       var itemDraftInp = $('#dist-item-name', primaryEl)
@@ -1525,6 +1320,7 @@
           state.distDraft.shopName = picked
           var shopInput = $('#dist-shop-input', primaryEl)
           if (shopInput) shopInput.value = picked
+          syncNewShopExtraVisibility(picked)
         })
       })
 
@@ -1546,7 +1342,6 @@
             name: itemName,
             unit: matchedProd ? matchedProd.unit : 'عدد',
             plannedQty: qty,
-            deliveredQty: null,
             unitPrice: matchedProd ? matchedProd.unitPrice : 500000,
           })
           state.distDraft.pendingItemName = ''
@@ -1573,10 +1368,18 @@
           if (nameEl) state.distDraft.pendingItemName = nameEl.value
           if (qtyEl) state.distDraft.pendingItemQty = qtyEl.value
 
-          var suggestion = DispatcherStrategy.suggestDriver(store)
-          state.autoDispatchSuggestion = suggestion
-          if (suggestion) state.distDraft.selectedDriverId = suggestion.driver.id
-          renderOwnerDistributions()
+          autoSuggestBtn.disabled = true
+          apiRequest('/api/v1/dispatch/suggest')
+            .then(function (resp) {
+              if (resp.ok && resp.data.suggestion) {
+                state.autoDispatchSuggestion = resp.data.suggestion
+                state.distDraft.selectedDriverId = resp.data.suggestion.driver.id
+              }
+              renderOwnerDistributions()
+            })
+            .catch(function () {
+              autoSuggestBtn.disabled = false
+            })
         })
       }
 
@@ -1597,7 +1400,6 @@
               name: pendingItemName,
               unit: prodMatch ? prodMatch.unit : 'عدد',
               plannedQty: pendingQty,
-              deliveredQty: null,
               unitPrice: prodMatch ? prodMatch.unitPrice : 500000,
             })
           }
@@ -1610,70 +1412,57 @@
           var shopObj = (store.shops || []).filter(function (s) {
             return normalizeSearch(s.name).indexOf(normalizeSearch(shopName)) !== -1
           })[0]
-          if (!shopObj) {
-            shopObj = {
-              id: 'shop_' + Date.now().toString(36),
-              name: shopName,
-              ownerName: shopName,
-              mobile: '09120000000',
-              address: 'آدرس ثبت‌شده توسط عمده‌فروش',
-            }
-            store.shops.push(shopObj)
-          }
 
           var drvId = ($('#dist-driver-select', newDistForm).value || '').trim()
-          var drvObj = (store.drivers || []).filter(function (d) {
-            return d.id === drvId
-          })[0]
+          var publishBtn = $('#btn-publish-dist', newDistForm)
+          if (publishBtn) publishBtn.disabled = true
 
-          var nextNum = 101 + (store.distributions || []).length
-          var newDist = {
-            id: 'dist_' + Date.now().toString(36),
-            code: 'BRN-1405-' + nextNum,
-            dateJalali: '۱۴۰۵/۰۹/۱۱',
-            monthKey: '۱۴۰۵/۰۹',
-            isToday: true,
-            wholesalerName: user.businessName || user.fullName || 'پخش عمده‌فروشی',
-            wholesalerMobile: user.mobile,
-            shopId: shopObj.id,
-            shopName: shopObj.name,
-            shopMobile: shopObj.mobile,
-            shopAddress: shopObj.address,
-            driverId: drvObj ? drvObj.id : '',
-            driverName: drvObj ? drvObj.name : 'تخصیص‌نشده',
-            driverMobile: drvObj ? drvObj.mobile : '',
-            routeOrder: (store.distributions || []).length + 1,
-            status: drvObj ? 'ASSIGNED' : 'PENDING',
-            dispatchMode: state.autoDispatchSuggestion ? 'AUTO_EXTENSIBLE' : 'MANUAL',
-            rateLocked: true,
-            deliveryFee: 1200000,
-            items: items,
-            discrepancyReason: '',
-            discrepancyNote: '',
-            timeline: [
-              {
-                label:
-                  'ثبت و قفل نرخ لیست توزیع' +
-                  (drvObj ? ' · تخصیص به ' + drvObj.name : ' · در انتظار تخصیص راننده'),
-                at: currentTimeLabel(),
-              },
-            ],
-            proof: null,
-          }
-
-          store.distributions.unshift(newDist)
-          saveWorkspace(store)
-          state.showNewDistForm = false
-          state.draftItems = []
-          state.distDraft = { shopName: '', pendingItemName: '', pendingItemQty: '10', selectedDriverId: '' }
-          state.autoDispatchSuggestion = null
-          state.selectedDistId = newDist.id
-          showNotice(
-            'success',
-            'لیست توزیع منتشر شد',
-            'سفارش ' + newDist.code + ' برای «' + newDist.shopName + '» با موفقیت ثبت و منتشر شد.'
-          )
-          renderAll()
+          apiRequest('/api/v1/distributions', {
+            method: 'POST',
+            body: JSON.stringify({
+              shopId: shopObj ? shopObj.id : undefined,
+              shopName: shopName,
+              newShopMobile: normalizeMobile((($('#dist-new-shop-mobile', newDistForm) || {}).value) || state.distDraft.newShopMobile || ''),
+              newShopAddress: ((($('#dist-new-shop-address', newDistForm) || {}).value) || state.distDraft.newShopAddress || '').trim(),
+              items: items,
+              driverId: drvId || undefined,
+              dispatchMode: state.autoDispatchSuggestion ? 'AUTO_EXTENSIBLE' : 'MANUAL',
+            }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.distribution) {
+                if (publishBtn) publishBtn.disabled = false
+                showNotice('error', 'خطا در انتشار سفارش', (resp.data && resp.data.message) || 'ثبت سفارش انجام نشد.')
+                return
+              }
+              if (resp.data.shopCreated) {
+                store.shops.push(resp.data.shopCreated)
+              }
+              var createdDist = resp.data.distribution
+              upsertDistribution(createdDist)
+              state.showNewDistForm = false
+              state.draftItems = []
+              state.distDraft = {
+                shopName: '',
+                newShopMobile: '',
+                newShopAddress: '',
+                pendingItemName: '',
+                pendingItemQty: '10',
+                selectedDriverId: '',
+              }
+              state.autoDispatchSuggestion = null
+              state.selectedDistId = createdDist.id
+              showNotice(
+                'success',
+                'لیست توزیع منتشر شد',
+                'سفارش ' + createdDist.code + ' برای «' + createdDist.shopName + '» با موفقیت ثبت و منتشر شد.'
+              )
+              renderAll()
+            })
+            .catch(function () {
+              if (publishBtn) publishBtn.disabled = false
+              showNotice('error', 'خطای ارتباط', 'ارسال درخواست با مشکل مواجه شد.')
+            })
         })
       }
 
@@ -1707,7 +1496,7 @@
     }
 
     function renderDistributionDetailForOwner() {
-      var dist = (store.distributions || []).filter(function (d) {
+      var dist = visibleDistributions().filter(function (d) {
         return d.id === state.selectedDistId
       })[0]
       if (!dist) {
@@ -1741,9 +1530,15 @@
         .join('')
 
       var canReassign =
-        dist.status !== 'DELIVERED' && dist.status !== 'DELIVERED_WITH_DISCREPANCY' && dist.status !== 'FAILED'
+        dist.status !== 'DELIVERED' &&
+        dist.status !== 'DELIVERED_WITH_DISCREPANCY' &&
+        dist.status !== 'FAILED' &&
+        dist.status !== 'CANCELLED'
+      var canCancel = dist.status === 'PENDING' || dist.status === 'ASSIGNED'
       var assignBlock = canReassign
-        ? '<div class="detail-section"><h4>تخصیص راننده</h4>' +
+        ? '<div class="detail-section"><h4>تخصیص راننده' +
+          (canCancel ? ' و مدیریت سفارش' : '') +
+          '</h4>' +
           '<div class="action-row">' +
           '<select id="detail-assign-driver" class="field-control" style="max-width:220px">' +
           '<option value="">انتخاب راننده…</option>' +
@@ -1763,6 +1558,7 @@
           '</select>' +
           '<button type="button" class="btn btn--primary btn--sm" id="btn-apply-driver-assign">ثبت تخصیص</button>' +
           '<button type="button" class="btn btn--soft btn--sm" id="btn-auto-assign-detail">تخصیص خودکار</button>' +
+          (canCancel ? '<button type="button" class="btn btn--danger btn--sm" id="btn-cancel-dist">لغو سفارش</button>' : '') +
           '</div></div>'
         : ''
 
@@ -1841,41 +1637,60 @@
         assignBtn.addEventListener('click', function () {
           var sel = $('#detail-assign-driver', detailEl)
           var drvId = sel ? sel.value : ''
-          var drv = (store.drivers || []).filter(function (d) {
-            return d.id === drvId
-          })[0]
-          if (!drv) {
+          if (!drvId) {
             showNotice('error', 'راننده انتخاب نشده است', 'ابتدا یک راننده را انتخاب کنید.')
             return
           }
-          dist.driverId = drv.id
-          dist.driverName = drv.name
-          dist.driverMobile = drv.mobile
-          dist.status = 'ASSIGNED'
-          dist.timeline.push({ label: 'تخصیص دستی به راننده ' + drv.name, at: currentTimeLabel() })
-          saveWorkspace(store)
-          showNotice('success', 'تخصیص انجام شد', 'لیست ' + dist.code + ' به «' + drv.name + '» تخصیص داده شد.')
-          renderAll()
+          assignBtn.disabled = true
+          apiRequest('/api/v1/distributions/' + encodeURIComponent(dist.id) + '/assign', {
+            method: 'POST',
+            body: JSON.stringify({ driverId: drvId }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.distribution) {
+                assignBtn.disabled = false
+                showNotice('error', 'تخصیص انجام نشد', (resp.data && resp.data.message) || 'خطا در تخصیص راننده.')
+                return
+              }
+              upsertDistribution(resp.data.distribution)
+              showNotice(
+                'success',
+                'تخصیص انجام شد',
+                'لیست ' + dist.code + ' به «' + resp.data.distribution.driverName + '» تخصیص داده شد.'
+              )
+              renderAll()
+            })
+            .catch(function () {
+              assignBtn.disabled = false
+            })
         })
       }
 
       var autoBtn = $('#btn-auto-assign-detail', detailEl)
       if (autoBtn) {
         autoBtn.addEventListener('click', function () {
-          var suggestion = DispatcherStrategy.suggestDriver(store)
-          if (!suggestion) return
-          dist.driverId = suggestion.driver.id
-          dist.driverName = suggestion.driver.name
-          dist.driverMobile = suggestion.driver.mobile
-          dist.status = 'ASSIGNED'
-          dist.dispatchMode = 'AUTO_EXTENSIBLE'
-          dist.timeline.push({
-            label: 'تخصیص خودکار به ' + suggestion.driver.name + ' (' + suggestion.reason + ')',
-            at: currentTimeLabel(),
+          autoBtn.disabled = true
+          apiRequest('/api/v1/distributions/' + encodeURIComponent(dist.id) + '/assign', {
+            method: 'POST',
+            body: JSON.stringify({ mode: 'AUTO_EXTENSIBLE' }),
           })
-          saveWorkspace(store)
-          showNotice('success', 'تخصیص خودکار انجام شد', suggestion.driver.name + ' انتخاب و تخصیص یافت.')
-          renderAll()
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.distribution) {
+                autoBtn.disabled = false
+                showNotice('error', 'تخصیص خودکار انجام نشد', (resp.data && resp.data.message) || 'خطا در تخصیص خودکار.')
+                return
+              }
+              upsertDistribution(resp.data.distribution)
+              showNotice(
+                'success',
+                'تخصیص خودکار انجام شد',
+                resp.data.distribution.driverName + ' انتخاب و تخصیص یافت.'
+              )
+              renderAll()
+            })
+            .catch(function () {
+              autoBtn.disabled = false
+            })
         })
       }
 
@@ -1884,6 +1699,27 @@
         dlBtn.addEventListener('click', function () {
           downloadReceiptFile(dist)
           showNotice('success', 'رسید آماده شد', 'فایل رسید تحویل ' + dist.code + ' دانلود شد.')
+        })
+      }
+
+      var cancelDistBtn = $('#btn-cancel-dist', detailEl)
+      if (cancelDistBtn) {
+        cancelDistBtn.addEventListener('click', function () {
+          cancelDistBtn.disabled = true
+          apiRequest('/api/v1/distributions/' + encodeURIComponent(dist.id), { method: 'DELETE' })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.distribution) {
+                cancelDistBtn.disabled = false
+                showNotice('error', 'لغو سفارش انجام نشد', (resp.data && resp.data.message) || 'خطا در لغو سفارش.')
+                return
+              }
+              upsertDistribution(resp.data.distribution)
+              showNotice('info', 'سفارش لغو شد', 'لیست توزیع ' + dist.code + ' لغو و در تاریخچه ثبت شد.')
+              renderAll()
+            })
+            .catch(function () {
+              cancelDistBtn.disabled = false
+            })
         })
       }
     }
@@ -1900,7 +1736,12 @@
         return normalizeSearch([drv.name, drv.mobile, drv.vehicle, drv.plate].join(' ')).indexOf(q) !== -1
       })
 
-      if (!drivers.some(function (d) { return d.id === state.selectedDriverId }) && drivers.length) {
+      if (
+        !drivers.some(function (d) {
+          return d.id === state.selectedDriverId
+        }) &&
+        drivers.length
+      ) {
         state.selectedDriverId = drivers[0].id
       }
 
@@ -1914,7 +1755,7 @@
         (drivers.length
           ? drivers
               .map(function (drv) {
-                var assignedStops = (store.distributions || []).filter(function (d) {
+                var assignedStops = visibleDistributions().filter(function (d) {
                   return d.driverId === drv.id
                 })
                 var selectedCls = drv.id === state.selectedDriverId ? ' is-selected' : ''
@@ -1966,10 +1807,10 @@
         return
       }
 
-      var driverStops = (store.distributions || []).filter(function (d) {
+      var driverStops = visibleDistributions().filter(function (d) {
         return d.driverId === drv.id
       })
-      var unassigned = (store.distributions || []).filter(function (d) {
+      var unassigned = visibleDistributions().filter(function (d) {
         return !d.driverId || d.status === 'PENDING'
       })
 
@@ -2028,18 +1869,24 @@
       $$('[data-assign-to-current]', detailEl).forEach(function (btn) {
         btn.addEventListener('click', function () {
           var distId = btn.getAttribute('data-assign-to-current')
-          var target = (store.distributions || []).filter(function (d) {
-            return d.id === distId
-          })[0]
-          if (!target) return
-          target.driverId = drv.id
-          target.driverName = drv.name
-          target.driverMobile = drv.mobile
-          target.status = 'ASSIGNED'
-          target.timeline.push({ label: 'تخصیص به راننده ' + drv.name, at: currentTimeLabel() })
-          saveWorkspace(store)
-          showNotice('success', 'تخصیص انجام شد', target.code + ' به «' + drv.name + '» واگذار شد.')
-          renderOwnerDrivers()
+          btn.disabled = true
+          apiRequest('/api/v1/distributions/' + encodeURIComponent(distId) + '/assign', {
+            method: 'POST',
+            body: JSON.stringify({ driverId: drv.id }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.distribution) {
+                btn.disabled = false
+                showNotice('error', 'خطا در تخصیص', (resp.data && resp.data.message) || 'تخصیص انجام نشد.')
+                return
+              }
+              upsertDistribution(resp.data.distribution)
+              showNotice('success', 'تخصیص انجام شد', resp.data.distribution.code + ' به «' + drv.name + '» واگذار شد.')
+              renderOwnerDrivers()
+            })
+            .catch(function () {
+              btn.disabled = false
+            })
         })
       })
     }
@@ -2051,7 +1898,7 @@
       detailEl.hidden = false
 
       var q = normalizeSearch(state.chequeSearch)
-      var cheques = (store.cheques || []).filter(function (c) {
+      var cheques = visibleCheques().filter(function (c) {
         if (state.chequeFilter === 'DUE_SOON' && !(c.daysUntilDue >= 0 && c.daysUntilDue <= 5 && c.status !== 'CLEARED')) {
           return false
         }
@@ -2062,7 +1909,12 @@
         return normalizeSearch([c.serial, c.bank, c.shopName, c.amount, c.dueDate].join(' ')).indexOf(q) !== -1
       })
 
-      if (!cheques.some(function (c) { return c.id === state.selectedChequeId }) && cheques.length) {
+      if (
+        !cheques.some(function (c) {
+          return c.id === state.selectedChequeId
+        }) &&
+        cheques.length
+      ) {
         state.selectedChequeId = cheques[0].id
       }
 
@@ -2168,9 +2020,6 @@
         chqForm.addEventListener('submit', function (event) {
           event.preventDefault()
           var shopId = $('#chq-shop', chqForm).value
-          var shop = (store.shops || []).filter(function (s) {
-            return s.id === shopId
-          })[0]
           var bank = ($('#chq-bank', chqForm).value || '').trim() || 'بانک ملت'
           var amount = parseInt(toEnDigits($('#chq-amount', chqForm).value).replace(/\D/g, ''), 10) || 0
           var serial = toEnDigits($('#chq-serial', chqForm).value).trim()
@@ -2181,30 +2030,28 @@
             return
           }
 
-          var created = {
-            id: 'chq_' + Date.now().toString(36),
-            serial: serial,
-            bank: bank,
-            amount: amount,
-            issueDate: '۱۴۰۵/۰۹/۱۱',
-            dueDate: dueDate,
-            daysUntilDue: 4,
-            shopId: shop ? shop.id : '',
-            shopName: shop ? shop.name : 'مغازه‌دار',
-            shopMobile: shop ? shop.mobile : '',
-            wholesalerName: user.businessName || user.fullName || 'پخش محمدی',
-            status: 'REGISTERED',
-            bouncedReason: '',
-            shopkeeperConfirmed: false,
-            reminders: [],
-            events: [{ label: 'ثبت چک جدید (' + formatMoneyIRR(amount) + ')', at: currentTimeLabel() }],
-          }
-          store.cheques.unshift(created)
-          saveWorkspace(store)
-          state.showNewChequeForm = false
-          state.selectedChequeId = created.id
-          showNotice('success', 'چک جدید ثبت شد', 'چک با سریال ' + toFaDigits(serial) + ' در سیستم ثبت شد.')
-          renderAll()
+          var saveBtn = $('#btn-save-cheque', chqForm)
+          if (saveBtn) saveBtn.disabled = true
+
+          apiRequest('/api/v1/cheques', {
+            method: 'POST',
+            body: JSON.stringify({ shopId: shopId, bank: bank, amount: amount, serial: serial, dueDate: dueDate }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.cheque) {
+                if (saveBtn) saveBtn.disabled = false
+                showNotice('error', 'خطا در ثبت چک', (resp.data && resp.data.message) || 'ثبت چک انجام نشد.')
+                return
+              }
+              upsertCheque(resp.data.cheque)
+              state.showNewChequeForm = false
+              state.selectedChequeId = resp.data.cheque.id
+              showNotice('success', 'چک جدید ثبت شد', 'چک با سریال ' + toFaDigits(serial) + ' در سیستم ثبت شد.')
+              renderAll()
+            })
+            .catch(function () {
+              if (saveBtn) saveBtn.disabled = false
+            })
         })
       }
 
@@ -2239,7 +2086,7 @@
     }
 
     function renderOwnerChequeDetail() {
-      var chq = (store.cheques || []).filter(function (c) {
+      var chq = visibleCheques().filter(function (c) {
         return c.id === state.selectedChequeId
       })[0]
       if (!chq) {
@@ -2247,7 +2094,7 @@
         return
       }
 
-      var canTransition = chq.status !== 'CLEARED'
+      var canTransition = chq.status !== 'CLEARED' && chq.status !== 'CANCELLED'
       detailEl.innerHTML =
         '<div class="panel-card">' +
         '<div class="panel-head-row"><div><h3>چک سریال ' +
@@ -2308,37 +2155,67 @@
       var remindBtn = $('#btn-send-cheque-reminder', detailEl)
       if (remindBtn) {
         remindBtn.addEventListener('click', function () {
-          var stamp = currentTimeLabel()
-          var note = stamp + ' · یادآوری پرداخت سررسید ' + chq.dueDate + ' به ' + chq.shopName
-          chq.reminders = chq.reminders || []
-          chq.reminders.unshift(note)
-          chq.events.push({ label: 'ارسال یادآوری پرداخت چک به مغازه‌دار', at: stamp })
-          saveWorkspace(store)
-          showNotice('success', 'یادآور ارسال شد', 'پیام یادآوری سررسید چک برای «' + chq.shopName + '» ثبت و ارسال شد.')
-          renderOwnerChequeDetail()
+          remindBtn.disabled = true
+          apiRequest('/api/v1/cheques/' + encodeURIComponent(chq.id) + '/reminders', { method: 'POST', body: '{}' })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.cheque) {
+                remindBtn.disabled = false
+                showNotice('error', 'خطا در ارسال یادآور', (resp.data && resp.data.message) || 'خطا رخ داد.')
+                return
+              }
+              upsertCheque(resp.data.cheque)
+              showNotice('success', 'یادآور ارسال شد', 'پیام یادآوری سررسید چک برای «' + chq.shopName + '» ثبت و ارسال شد.')
+              renderOwnerChequeDetail()
+            })
+            .catch(function () {
+              remindBtn.disabled = false
+            })
         })
       }
 
       var collBtn = $('#btn-cheque-collection', detailEl)
       if (collBtn) {
         collBtn.addEventListener('click', function () {
-          chq.status = 'IN_COLLECTION'
-          chq.events.push({ label: 'ارسال به بانک (در جریان وصول)', at: currentTimeLabel() })
-          saveWorkspace(store)
-          showNotice('success', 'وضعیت چک به‌روزرسانی شد', 'چک در وضعیت «در جریان وصول» قرار گرفت.')
-          renderOwnerCheques()
+          collBtn.disabled = true
+          apiRequest('/api/v1/cheques/' + encodeURIComponent(chq.id), {
+            method: 'PATCH',
+            body: JSON.stringify({ status: 'IN_COLLECTION' }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.cheque) {
+                collBtn.disabled = false
+                return
+              }
+              upsertCheque(resp.data.cheque)
+              showNotice('success', 'وضعیت چک به‌روزرسانی شد', 'چک در وضعیت «در جریان وصول» قرار گرفت.')
+              renderOwnerCheques()
+            })
+            .catch(function () {
+              collBtn.disabled = false
+            })
         })
       }
 
       var clearBtn = $('#btn-cheque-clear', detailEl)
       if (clearBtn) {
         clearBtn.addEventListener('click', function () {
-          chq.status = 'CLEARED'
-          chq.bouncedReason = ''
-          chq.events.push({ label: 'ثبت پاس‌شدن چک (CLEARED)', at: currentTimeLabel() })
-          saveWorkspace(store)
-          showNotice('success', 'چک پاس شد', 'چک سریال ' + toFaDigits(chq.serial) + ' با موفقیت پاس‌شدن ثبت گردید.')
-          renderOwnerCheques()
+          clearBtn.disabled = true
+          apiRequest('/api/v1/cheques/' + encodeURIComponent(chq.id), {
+            method: 'PATCH',
+            body: JSON.stringify({ status: 'CLEARED' }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.cheque) {
+                clearBtn.disabled = false
+                return
+              }
+              upsertCheque(resp.data.cheque)
+              showNotice('success', 'چک پاس شد', 'چک سریال ' + toFaDigits(chq.serial) + ' با موفقیت پاس‌شدن ثبت گردید.')
+              renderOwnerCheques()
+            })
+            .catch(function () {
+              clearBtn.disabled = false
+            })
         })
       }
 
@@ -2352,12 +2229,24 @@
             if (reasonInput) reasonInput.focus()
             return
           }
-          chq.status = 'BOUNCED'
-          chq.bouncedReason = reason
-          chq.events.push({ label: 'ثبت برگشت‌خوردن چک (BOUNCED): ' + reason, at: currentTimeLabel() })
-          saveWorkspace(store)
-          showNotice('error', 'برگشت چک ثبت شد', 'چک سریال ' + toFaDigits(chq.serial) + ' به‌عنوان برگشت‌خورده ثبت شد.')
-          renderOwnerCheques()
+          bounceBtn.disabled = true
+          apiRequest('/api/v1/cheques/' + encodeURIComponent(chq.id), {
+            method: 'PATCH',
+            body: JSON.stringify({ status: 'BOUNCED', bouncedReason: reason }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.cheque) {
+                bounceBtn.disabled = false
+                showNotice('error', 'ثبت برگشت ناموفق', (resp.data && resp.data.message) || 'خطا رخ داد.')
+                return
+              }
+              upsertCheque(resp.data.cheque)
+              showNotice('error', 'برگشت چک ثبت شد', 'چک سریال ' + toFaDigits(chq.serial) + ' به‌عنوان برگشت‌خورده ثبت شد.')
+              renderOwnerCheques()
+            })
+            .catch(function () {
+              bounceBtn.disabled = false
+            })
         })
       }
     }
@@ -2368,11 +2257,12 @@
       layoutEl.classList.remove('is-full')
       detailEl.hidden = false
 
-      var dists = visibleDistributionsForUser(store, user)
+      var dists = visibleDistributions()
       var q = normalizeSearch(state.listSearch)
       var filtered = dists.filter(function (d) {
         var isDone = d.status === 'DELIVERED' || d.status === 'DELIVERED_WITH_DISCREPANCY'
-        if (state.listFilter === 'OPEN' && isDone) return false
+        var isClosed = isDone || d.status === 'FAILED' || d.status === 'CANCELLED'
+        if (state.listFilter === 'OPEN' && isClosed) return false
         if (state.listFilter === 'DONE' && !isDone) return false
         if (!q) return true
         return (
@@ -2528,8 +2418,8 @@
 
       function pointFromEvent(evt) {
         var box = canvas.getBoundingClientRect()
-        var clientX = evt.clientX != null ? evt.clientX : (evt.touches && evt.touches[0] ? evt.touches[0].clientX : 0)
-        var clientY = evt.clientY != null ? evt.clientY : (evt.touches && evt.touches[0] ? evt.touches[0].clientY : 0)
+        var clientX = evt.clientX != null ? evt.clientX : evt.touches && evt.touches[0] ? evt.touches[0].clientX : 0
+        var clientY = evt.clientY != null ? evt.clientY : evt.touches && evt.touches[0] ? evt.touches[0].clientY : 0
         return {
           x: Math.max(0, Math.min(cssW, clientX - box.left)),
           y: Math.max(0, Math.min(cssH, clientY - box.top)),
@@ -2573,19 +2463,27 @@
         currentStroke = []
       }
 
+      if (activeSignatureCleanup) {
+        activeSignatureCleanup()
+        activeSignatureCleanup = null
+      }
+
+      var endEventTarget = window.PointerEvent ? 'pointerup' : 'mouseup'
       if (window.PointerEvent) {
         canvas.addEventListener('pointerdown', startDraw)
         canvas.addEventListener('pointermove', moveDraw)
         canvas.addEventListener('pointerup', endDraw)
         canvas.addEventListener('pointercancel', endDraw)
-        window.addEventListener('pointerup', endDraw)
       } else {
         canvas.addEventListener('mousedown', startDraw)
         canvas.addEventListener('mousemove', moveDraw)
-        window.addEventListener('mouseup', endDraw)
         canvas.addEventListener('touchstart', startDraw, { passive: false })
         canvas.addEventListener('touchmove', moveDraw, { passive: false })
         canvas.addEventListener('touchend', endDraw)
+      }
+      window.addEventListener(endEventTarget, endDraw)
+      activeSignatureCleanup = function () {
+        window.removeEventListener(endEventTarget, endDraw)
       }
 
       var clearBtn = $('#btn-clear-signature', detailEl)
@@ -2608,6 +2506,11 @@
     }
 
     function renderDriverStopDetail(stop) {
+      if (activeSignatureCleanup) {
+        activeSignatureCleanup()
+        activeSignatureCleanup = null
+      }
+
       if (!stop) {
         detailEl.innerHTML =
           '<div class="panel-card" data-testid="stop-detail-panel"><div class="empty-state"><span>یک سفارش از مسیر امروز انتخاب کنید.</span></div></div>'
@@ -2616,6 +2519,7 @@
 
       var draft = state.deliveryDraft
       var isDelivered = stop.status === 'DELIVERED' || stop.status === 'DELIVERED_WITH_DISCREPANCY'
+      var isFailedOrCancelled = stop.status === 'FAILED' || stop.status === 'CANCELLED'
 
       if (isDelivered && stop.proof) {
         var doneRows = (stop.items || [])
@@ -2683,6 +2587,31 @@
         return
       }
 
+      if (isFailedOrCancelled) {
+        detailEl.innerHTML =
+          '<div class="panel-card" data-testid="stop-detail-panel">' +
+          '<div class="panel-head-row"><div><h3>' +
+          escapeHtml(stop.shopName) +
+          '</h3><p class="panel-sub">' +
+          escapeHtml(stop.code + ' · ' + stop.shopAddress) +
+          '</p></div>' +
+          statusBadgeHtml(stop.status) +
+          '</div>' +
+          '<div class="discrepancy-box"><strong>' +
+          (stop.status === 'FAILED' ? 'تحویل ناموفق ثبت شده است' : 'این سفارش لغو شده است') +
+          '</strong><span>' +
+          escapeHtml(stop.discrepancyReason || stop.discrepancyNote || 'توضیحی ثبت نشده است.') +
+          '</span></div>' +
+          '<div class="detail-section"><h4>تاریخچه وضعیت</h4><ul class="timeline">' +
+          (stop.timeline || [])
+            .map(function (ev) {
+              return '<li><span>' + escapeHtml(ev.label) + '</span><span>' + escapeHtml(ev.at) + '</span></li>'
+            })
+            .join('') +
+          '</ul></div></div>'
+        return
+      }
+
       var hasAnyDiff = (stop.items || []).some(function (it, idx) {
         return Number(draft.qtys[idx]) !== Number(it.plannedQty)
       })
@@ -2698,13 +2627,15 @@
             toFaDigits(it.plannedQty) +
             ' ' +
             escapeHtml(it.unit) +
-            '</td><td><input type="text" inputmode="numeric" class="field-control" style="min-height:38px;max-width:86px" data-actual-qty-idx="' +
+            '</td><td><input type="text" inputmode="numeric" class="field-control qty-actual-input" data-actual-qty-idx="' +
             idx +
             '" aria-label="مقدار واقعی تحویل ' +
             escapeHtml(it.name) +
             '" value="' +
             escapeHtml(String(actual)) +
-            '" /></td><td>' +
+            '" /></td><td data-qty-diff-idx="' +
+            idx +
+            '">' +
             (diff === 0
               ? '<span style="color:var(--success)">۰</span>'
               : '<strong style="color:var(--danger)">' + toFaDigits(diff) + '</strong>') +
@@ -2713,22 +2644,28 @@
         })
         .join('')
 
-      var discrepancyBlock = hasAnyDiff
-        ? '<div class="discrepancy-box">' +
-          '<strong>اختلاف بین مقدار درخواستی و تحویلی شناسایی شد</strong>' +
-          '<label class="field-label" for="driver-discrepancy-reason">علت اختلاف</label>' +
-          '<select id="driver-discrepancy-reason" class="field-control">' +
-          '<option value="">انتخاب علت…</option>' +
-          ['کسری در بارگیری', 'آسیب‌دیدگی کالا', 'عدم پذیرش بخشی از بار توسط مغازه‌دار', 'سایر']
-            .map(function (r) {
-              return '<option value="' + r + '"' + (draft.discrepancyReason === r ? ' selected' : '') + '>' + r + '</option>'
-            })
-            .join('') +
-          '</select>' +
-          '<input id="driver-discrepancy-note" class="field-control" type="text" placeholder="توضیح تکمیلی اختلاف (اختیاری)" value="' +
-          escapeHtml(draft.discrepancyNote) +
-          '" /></div>'
-        : ''
+      var discrepancyInnerHtml =
+        '<div class="discrepancy-box">' +
+        '<strong>اختلاف بین مقدار درخواستی و تحویلی شناسایی شد</strong>' +
+        '<label class="field-label" for="driver-discrepancy-reason">علت اختلاف</label>' +
+        '<select id="driver-discrepancy-reason" class="field-control">' +
+        '<option value="">انتخاب علت…</option>' +
+        ['کسری در بارگیری', 'آسیب‌دیدگی کالا', 'عدم پذیرش بخشی از بار توسط مغازه‌دار', 'سایر']
+          .map(function (r) {
+            return '<option value="' + r + '"' + (draft.discrepancyReason === r ? ' selected' : '') + '>' + r + '</option>'
+          })
+          .join('') +
+        '</select>' +
+        '<input id="driver-discrepancy-note" class="field-control" type="text" placeholder="توضیح تکمیلی اختلاف (اختیاری)" value="' +
+        escapeHtml(draft.discrepancyNote) +
+        '" /></div>'
+
+      var discrepancyWrapperHtml =
+        '<div id="driver-discrepancy-wrapper"' +
+        (hasAnyDiff ? '' : ' hidden') +
+        '>' +
+        discrepancyInnerHtml +
+        '</div>'
 
       detailEl.innerHTML =
         '<div class="panel-card" data-testid="stop-detail-panel">' +
@@ -2744,23 +2681,44 @@
         '<button type="button" class="btn btn--soft btn--sm" id="btn-mark-picked">ثبت بارگیری</button>' +
         '<button type="button" class="btn btn--soft btn--sm" id="btn-mark-enroute">در مسیر مغازه</button>' +
         '<button type="button" class="btn btn--warn btn--sm" id="btn-mark-delay">ثبت تأخیر</button>' +
+        '<button type="button" class="btn btn--danger btn--sm" id="btn-toggle-failed-box">تحویل ناموفق</button>' +
+        '</div>' +
+        '<div id="driver-failed-box" class="discrepancy-box"' +
+        (draft.showFailedBox ? '' : ' hidden') +
+        '>' +
+        '<strong>ثبت گزارش عدم تحویل</strong>' +
+        '<label class="field-label" for="driver-failed-reason">علت عدم تحویل</label>' +
+        '<input id="driver-failed-reason" class="field-control" type="text" placeholder="مثلاً تعطیل‌بودن مغازه یا عدم حضور مسئول" value="' +
+        escapeHtml(draft.failedReason || '') +
+        '" />' +
+        '<div class="action-row"><button type="button" class="btn btn--danger btn--sm" id="btn-confirm-failed-delivery">ثبت نهایی تحویل ناموفق</button></div>' +
         '</div></div>' +
         '<div class="detail-section"><h4>۲. ثبت مقدار واقعی تحویل و اختلاف</h4>' +
         '<div class="table-scroll"><table class="item-table"><thead><tr><th>کالا</th><th>درخواستی</th><th>مقدار واقعی تحویل</th><th>اختلاف</th></tr></thead><tbody>' +
         qtyRows +
         '</tbody></table></div>' +
-        discrepancyBlock +
+        discrepancyWrapperHtml +
         '</div>' +
         '<div class="detail-section"><h4>۳. عکس بار و عکس رسید</h4>' +
         '<div class="photo-grid">' +
-        '<div class="photo-slot"><label class="field-label" for="cargo-photo-input">عکس بار</label>' +
-        '<input id="cargo-photo-input" type="file" accept="image/*" />' +
+        '<div class="photo-slot"><span class="field-label">عکس بار</span>' +
+        '<div class="photo-upload-row">' +
+        '<label for="cargo-photo-input" class="btn btn--soft btn--sm photo-upload-trigger">انتخاب تصویر بار</label>' +
+        '<input id="cargo-photo-input" class="photo-file-input" type="file" accept="image/*" />' +
+        '<span class="photo-file-status">' +
+        (draft.cargoPhotoUrl ? 'تصویر پیوست شد' : 'فایلی انتخاب نشده') +
+        '</span></div>' +
         (draft.cargoPhotoUrl
           ? '<img class="photo-thumb" src="' + escapeHtml(draft.cargoPhotoUrl) + '" alt="پیش‌نمایش عکس بار" />'
           : '') +
         '</div>' +
-        '<div class="photo-slot"><label class="field-label" for="receipt-photo-input">عکس رسید</label>' +
-        '<input id="receipt-photo-input" type="file" accept="image/*" />' +
+        '<div class="photo-slot"><span class="field-label">عکس رسید</span>' +
+        '<div class="photo-upload-row">' +
+        '<label for="receipt-photo-input" class="btn btn--soft btn--sm photo-upload-trigger">انتخاب تصویر رسید</label>' +
+        '<input id="receipt-photo-input" class="photo-file-input" type="file" accept="image/*" />' +
+        '<span class="photo-file-status">' +
+        (draft.receiptPhotoUrl ? 'تصویر پیوست شد' : 'فایلی انتخاب نشده') +
+        '</span></div>' +
         (draft.receiptPhotoUrl
           ? '<img class="photo-thumb" src="' + escapeHtml(draft.receiptPhotoUrl) + '" alt="پیش‌نمایش عکس رسید" />'
           : '') +
@@ -2769,13 +2727,17 @@
         '</div>' +
         '<div class="detail-section"><h4>۴. تأیید کد OTP مغازه‌دار (کد نمایشی: ۱۲۳۴۵۶)</h4>' +
         '<div class="action-row">' +
-        '<input id="driver-otp-input" class="field-control" style="max-width:170px" type="text" inputmode="numeric" maxlength="6" aria-label="کد تأیید مغازه‌دار" placeholder="123456" />' +
+        '<input id="driver-otp-input" class="field-control" style="max-width:170px;font-variant-numeric:tabular-nums" type="text" inputmode="numeric" maxlength="6" aria-label="کد تأیید مغازه‌دار" placeholder="123456" value="' +
+        escapeHtml(draft.otpCode || '') +
+        '" />' +
         '<button type="button" class="btn btn--soft btn--sm" id="btn-verify-driver-otp">تأیید کد</button>' +
         '</div>' +
+        '<div id="driver-otp-feedback">' +
         (draft.otpError ? '<p class="field-error" id="driver-otp-error">' + escapeHtml(draft.otpError) + '</p>' : '') +
         (draft.otpVerified
           ? '<p class="panel-sub" style="color:var(--success);font-weight:700">کد مغازه‌دار با موفقیت تأیید شد.</p>'
           : '') +
+        '</div>' +
         '</div>' +
         '<div class="detail-section"><h4>۵. امضای دستی مغازه‌دار با انگشت روی صفحه</h4>' +
         '<p class="panel-sub">این بوم برای رسم امضای دستی مغازه‌دار با انگشت یا قلم روی صفحه است (نه احراز هویت اثر انگشت).</p>' +
@@ -2790,47 +2752,159 @@
         escapeHtml(draft.signerName) +
         '" placeholder="مثلاً حسین احمدی" /></div>' +
         '<button type="button" class="btn btn--primary" id="btn-complete-delivery">ثبت نهایی تحویل</button>' +
-        '</div></div>'
+        '</div>' +
+        '<div class="detail-section"><h4>تاریخچه وضعیت</h4><ul class="timeline">' +
+        (stop.timeline || [])
+          .map(function (ev) {
+            return '<li><span>' + escapeHtml(ev.label) + '</span><span>' + escapeHtml(ev.at) + '</span></li>'
+          })
+          .join('') +
+        '</ul></div></div>'
 
-      // Bindings for Driver POD flow
       var pickedBtn = $('#btn-mark-picked', detailEl)
       if (pickedBtn) {
         pickedBtn.addEventListener('click', function () {
-          stop.status = 'PICKED_UP'
-          stop.timeline.push({ label: 'بارگیری از انبار ثبت شد', at: currentTimeLabel() })
-          saveWorkspace(store)
-          showNotice('success', 'بارگیری ثبت شد', 'وضعیت سفارش ' + stop.code + ' به «بارگیری‌شده» تغییر یافت.')
-          renderDriverWorkspace()
+          pickedBtn.disabled = true
+          apiRequest('/api/v1/distributions/' + encodeURIComponent(stop.id), {
+            method: 'PATCH',
+            body: JSON.stringify({ action: 'PICKED_UP' }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.distribution) {
+                pickedBtn.disabled = false
+                return
+              }
+              upsertDistribution(resp.data.distribution)
+              showNotice('success', 'بارگیری ثبت شد', 'وضعیت سفارش ' + stop.code + ' به «بارگیری‌شده» تغییر یافت.')
+              renderDriverWorkspace()
+            })
+            .catch(function () {
+              pickedBtn.disabled = false
+            })
         })
       }
 
       var enRouteBtn = $('#btn-mark-enroute', detailEl)
       if (enRouteBtn) {
         enRouteBtn.addEventListener('click', function () {
-          stop.status = 'EN_ROUTE'
-          stop.timeline.push({ label: 'راننده در مسیر مغازه است', at: currentTimeLabel() })
-          saveWorkspace(store)
-          showNotice('success', 'وضعیت مسیر ثبت شد', 'مغازه‌دار وضعیت «در مسیر» را مشاهده می‌کند.')
-          renderDriverWorkspace()
+          enRouteBtn.disabled = true
+          apiRequest('/api/v1/distributions/' + encodeURIComponent(stop.id), {
+            method: 'PATCH',
+            body: JSON.stringify({ action: 'EN_ROUTE' }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.distribution) {
+                enRouteBtn.disabled = false
+                return
+              }
+              upsertDistribution(resp.data.distribution)
+              showNotice('success', 'وضعیت مسیر ثبت شد', 'مغازه‌دار وضعیت «در مسیر» را مشاهده می‌کند.')
+              renderDriverWorkspace()
+            })
+            .catch(function () {
+              enRouteBtn.disabled = false
+            })
         })
       }
 
       var delayBtn = $('#btn-mark-delay', detailEl)
       if (delayBtn) {
         delayBtn.addEventListener('click', function () {
-          stop.timeline.push({ label: 'اعلام تأخیر ترافیک توسط راننده', at: currentTimeLabel() })
-          saveWorkspace(store)
-          showNotice('info', 'تأخیر ثبت شد', 'زمان تأخیر در تاریخچه سفارش ' + stop.code + ' ثبت شد.')
-          renderDriverStopDetail(stop)
+          delayBtn.disabled = true
+          apiRequest('/api/v1/distributions/' + encodeURIComponent(stop.id), {
+            method: 'PATCH',
+            body: JSON.stringify({ action: 'DELAY' }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.distribution) {
+                delayBtn.disabled = false
+                return
+              }
+              upsertDistribution(resp.data.distribution)
+              showNotice('info', 'تأخیر ثبت شد', 'زمان تأخیر در تاریخچه سفارش ' + stop.code + ' ثبت شد.')
+              renderDriverStopDetail(resp.data.distribution)
+            })
+            .catch(function () {
+              delayBtn.disabled = false
+            })
         })
       }
 
+      var toggleFailedBtn = $('#btn-toggle-failed-box', detailEl)
+      if (toggleFailedBtn) {
+        toggleFailedBtn.addEventListener('click', function () {
+          draft.showFailedBox = !draft.showFailedBox
+          var failedBox = $('#driver-failed-box', detailEl)
+          if (failedBox) failedBox.hidden = !draft.showFailedBox
+        })
+      }
+
+      var failedReasonInp = $('#driver-failed-reason', detailEl)
+      if (failedReasonInp) {
+        failedReasonInp.addEventListener('input', function () {
+          draft.failedReason = failedReasonInp.value
+        })
+      }
+
+      var confirmFailedBtn = $('#btn-confirm-failed-delivery', detailEl)
+      if (confirmFailedBtn) {
+        confirmFailedBtn.addEventListener('click', function () {
+          var reason = ((failedReasonInp && failedReasonInp.value) || draft.failedReason || '').trim()
+          if (!reason) {
+            showNotice('error', 'علت عدم تحویل الزامی است', 'لطفاً علت عدم تحویل را وارد کنید.')
+            if (failedReasonInp) failedReasonInp.focus()
+            return
+          }
+          confirmFailedBtn.disabled = true
+          apiRequest('/api/v1/distributions/' + encodeURIComponent(stop.id), {
+            method: 'PATCH',
+            body: JSON.stringify({ action: 'FAILED', failedReason: reason }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.distribution) {
+                confirmFailedBtn.disabled = false
+                return
+              }
+              upsertDistribution(resp.data.distribution)
+              showNotice('error', 'تحویل ناموفق ثبت شد', 'گزارش عدم تحویل سفارش ' + stop.code + ' در سیستم ثبت شد.')
+              renderDriverWorkspace()
+            })
+            .catch(function () {
+              confirmFailedBtn.disabled = false
+            })
+        })
+      }
+
+      function updateQtyAndDiscrepancyInPlace(idx, rawValue) {
+        var cleaned = toEnDigits(rawValue).trim()
+        var val = cleaned === '' ? 0 : Math.max(0, parseInt(cleaned, 10) || 0)
+        draft.qtys[idx] = val
+        var planned = Number((stop.items[idx] && stop.items[idx].plannedQty) || 0)
+        var diff = val - planned
+        var diffCell = $('[data-qty-diff-idx="' + idx + '"]', detailEl)
+        if (diffCell) {
+          diffCell.innerHTML =
+            diff === 0
+              ? '<span style="color:var(--success)">۰</span>'
+              : '<strong style="color:var(--danger)">' + toFaDigits(diff) + '</strong>'
+        }
+        var anyDiff = (stop.items || []).some(function (it, i) {
+          return Number(draft.qtys[i]) !== Number(it.plannedQty)
+        })
+        var wrapper = $('#driver-discrepancy-wrapper', detailEl)
+        if (wrapper) {
+          wrapper.hidden = !anyDiff
+        }
+      }
+
       $$('[data-actual-qty-idx]', detailEl).forEach(function (inp) {
+        inp.addEventListener('input', function () {
+          var idx = Number(inp.getAttribute('data-actual-qty-idx'))
+          updateQtyAndDiscrepancyInPlace(idx, inp.value)
+        })
         inp.addEventListener('change', function () {
           var idx = Number(inp.getAttribute('data-actual-qty-idx'))
-          var val = Math.max(0, parseInt(toEnDigits(inp.value), 10) || 0)
-          draft.qtys[idx] = val
-          renderDriverStopDetail(stop)
+          updateQtyAndDiscrepancyInPlace(idx, inp.value)
         })
       })
 
@@ -2874,19 +2948,49 @@
         })
       }
 
+      var otpInp = $('#driver-otp-input', detailEl)
+      if (otpInp) {
+        otpInp.addEventListener('input', function () {
+          draft.otpCode = otpInp.value
+        })
+      }
+
       var verifyOtpBtn = $('#btn-verify-driver-otp', detailEl)
       if (verifyOtpBtn) {
         verifyOtpBtn.addEventListener('click', function () {
-          var otpVal = toEnDigits(($('#driver-otp-input', detailEl) || {}).value || '').trim()
-          if (otpVal !== DEMO_DELIVERY_OTP) {
-            draft.otpVerified = false
-            draft.otpError = 'کد تأیید درست نیست. کد نمایشی ۱۲۳۴۵۶ را وارد کنید.'
-            renderDriverStopDetail(stop)
-            return
-          }
-          draft.otpVerified = true
-          draft.otpError = ''
-          renderDriverStopDetail(stop)
+          var otpVal = toEnDigits(($('#driver-otp-input', detailEl) || {}).value || draft.otpCode || '').trim()
+          draft.otpCode = otpVal
+          verifyOtpBtn.disabled = true
+          apiRequest('/api/v1/distributions/' + encodeURIComponent(stop.id) + '/verify-otp', {
+            method: 'POST',
+            body: JSON.stringify({ code: otpVal }),
+          })
+            .then(function (resp) {
+              verifyOtpBtn.disabled = false
+              var feedbackEl = $('#driver-otp-feedback', detailEl)
+              if (!resp.ok || !resp.data.verified) {
+                draft.otpVerified = false
+                draft.otpError = (resp.data && resp.data.message) || 'کد تأیید درست نیست. کد نمایشی ۱۲۳۴۵۶ را وارد کنید.'
+                if (feedbackEl) {
+                  feedbackEl.innerHTML =
+                    '<p class="field-error" id="driver-otp-error">' + escapeHtml(draft.otpError) + '</p>'
+                } else {
+                  renderDriverStopDetail(stop)
+                }
+                return
+              }
+              draft.otpVerified = true
+              draft.otpError = ''
+              if (feedbackEl) {
+                feedbackEl.innerHTML =
+                  '<p class="panel-sub" style="color:var(--success);font-weight:700">کد مغازه‌دار با موفقیت تأیید شد.</p>'
+              } else {
+                renderDriverStopDetail(stop)
+              }
+            })
+            .catch(function () {
+              verifyOtpBtn.disabled = false
+            })
         })
       }
 
@@ -2918,43 +3022,42 @@
             return
           }
 
-          var diffFound = false
-          stop.items.forEach(function (it, idx) {
-            var qVal = Number(draft.qtys[idx])
-            it.deliveredQty = qVal
-            if (qVal !== Number(it.plannedQty)) diffFound = true
+          var diffFound = stop.items.some(function (it, idx) {
+            return Number(draft.qtys[idx]) !== Number(it.plannedQty)
           })
-
           if (diffFound && !draft.discrepancyReason) {
             showNotice('error', 'علت اختلاف را انتخاب کنید', 'مقدار تحویلی با مقدار درخواستی متفاوت است؛ علت اختلاف الزامی است.')
             return
           }
 
-          var nowStamp = currentTimeLabel()
-          stop.discrepancyReason = diffFound ? draft.discrepancyReason : ''
-          stop.discrepancyNote = diffFound ? draft.discrepancyNote : ''
-          stop.status = diffFound ? 'DELIVERED_WITH_DISCREPANCY' : 'DELIVERED'
-          stop.proof = {
-            signerName: signer,
-            otpVerified: true,
-            deliveredAt: nowStamp,
-            signatureDataUrl: draft.signatureDataUrl,
-            cargoPhotoUrl: draft.cargoPhotoUrl || makeSamplePhotoDataUrl('cargo', stop.code),
-            receiptPhotoUrl: draft.receiptPhotoUrl || makeSamplePhotoDataUrl('receipt', stop.code),
-            sealHash: makeSealHash(stop.code + '|' + nowStamp + '|' + signer),
-          }
-          stop.timeline.push({
-            label:
-              (diffFound ? 'تحویل نهایی با ثبت اختلاف اقلام' : 'تحویل کامل') +
-              ' و امضای دستی (' +
-              signer +
-              ')',
-            at: nowStamp,
+          completeBtn.disabled = true
+          apiRequest('/api/v1/distributions/' + encodeURIComponent(stop.id) + '/proof', {
+            method: 'POST',
+            body: JSON.stringify({
+              clientProofId: draft.clientProofId,
+              otpCode: draft.otpCode,
+              signerName: signer,
+              signatureDataUrl: draft.signatureDataUrl,
+              cargoPhotoDataUrl: draft.cargoPhotoUrl || makeSamplePhotoDataUrl('cargo', stop.code),
+              receiptPhotoDataUrl: draft.receiptPhotoUrl || makeSamplePhotoDataUrl('receipt', stop.code),
+              qtys: draft.qtys,
+              discrepancyReason: diffFound ? draft.discrepancyReason : '',
+              discrepancyNote: diffFound ? draft.discrepancyNote : '',
+            }),
           })
-
-          saveWorkspace(store)
-          showNotice('success', 'تحویل با موفقیت ثبت شد', 'رسید دیجیتال و امضای دستی برای ' + stop.code + ' قفل و ذخیره شد.')
-          renderDriverWorkspace()
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.distribution) {
+                completeBtn.disabled = false
+                showNotice('error', 'خطا در ثبت تحویل', (resp.data && resp.data.message) || 'ثبت مدرک تحویل انجام نشد.')
+                return
+              }
+              upsertDistribution(resp.data.distribution)
+              showNotice('success', 'تحویل با موفقیت ثبت شد', 'رسید دیجیتال و امضای دستی برای ' + stop.code + ' قفل و ذخیره شد.')
+              renderDriverWorkspace()
+            })
+            .catch(function () {
+              completeBtn.disabled = false
+            })
         })
       }
     }
@@ -2965,7 +3068,7 @@
       layoutEl.classList.remove('is-full')
       detailEl.hidden = false
 
-      var dists = visibleDistributionsForUser(store, user)
+      var dists = visibleDistributions()
       var q = normalizeSearch(state.listSearch)
       var filtered = dists.filter(function (d) {
         var isDone = d.status === 'DELIVERED' || d.status === 'DELIVERED_WITH_DISCREPANCY'
@@ -3115,9 +3218,9 @@
         '</p></div>' +
         statusBadgeHtml(dist.status) +
         '</div>' +
-        '<table class="item-table"><thead><tr><th>کالا</th><th>درخواستی</th><th>تحویلی واقعی</th><th>اختلاف</th></tr></thead><tbody>' +
+        '<div class="table-scroll"><table class="item-table"><thead><tr><th>کالا</th><th>درخواستی</th><th>تحویلی واقعی</th><th>اختلاف</th></tr></thead><tbody>' +
         itemRows +
-        '</tbody></table>' +
+        '</tbody></table></div>' +
         (dist.discrepancyReason
           ? '<div class="discrepancy-box"><strong>اختلاف ثبت‌شده: ' +
             escapeHtml(dist.discrepancyReason) +
@@ -3126,21 +3229,46 @@
             '</span></div>'
           : '') +
         (dist.proof
-          ? '<div class="detail-section"><h4>رسید تحویل و امضای دستی</h4>' +
-            '<p class="panel-sub">امضاکننده: ' +
+          ? '<div class="detail-section"><h4>رسید تحویل، امضای دستی و عکس بار/رسید</h4>' +
+            '<p class="panel-sub">امضاکننده: <strong>' +
             escapeHtml(dist.proof.signerName) +
-            ' · زمان: ' +
+            '</strong> · زمان: ' +
             escapeHtml(dist.proof.deliveredAt) +
             '</p>' +
             '<img class="signature-preview-img" src="' +
             escapeHtml(dist.proof.signatureDataUrl) +
             '" alt="امضای دستی تحویل" />' +
+            '<div class="photo-grid">' +
+            (dist.proof.cargoPhotoUrl
+              ? '<div class="photo-slot"><strong>عکس بار</strong><img class="photo-thumb" src="' +
+                escapeHtml(dist.proof.cargoPhotoUrl) +
+                '" alt="عکس بار تحویلی" /></div>'
+              : '') +
+            (dist.proof.receiptPhotoUrl
+              ? '<div class="photo-slot"><strong>عکس رسید</strong><img class="photo-thumb" src="' +
+                escapeHtml(dist.proof.receiptPhotoUrl) +
+                '" alt="عکس رسید تحویل" /></div>'
+              : '') +
+            '</div>' +
+            (dist.proof.sealHash
+              ? '<p class="panel-sub">مهر شواهد: <code>' + escapeHtml(dist.proof.sealHash) + '</code></p>'
+              : '') +
             '<div class="action-row">' +
             '<button type="button" class="btn btn--primary btn--sm" id="btn-shopkeeper-download-receipt">دانلود رسید</button>' +
             '</div></div>'
-          : '<div class="detail-section"><div class="auto-dispatch-box"><strong>کد تحویل (OTP) برای ارائه به راننده: ۱۲۳۴۵۶</strong><br/>پس از تحویل و امضای دستی، رسید نهایی در همین صفحه قابل دانلود خواهد بود.</div>' +
-            '<div class="action-row"><button type="button" class="btn btn--soft btn--sm" id="btn-shopkeeper-report-issue">ثبت یادداشت / اختلاف مغازه‌دار</button></div></div>') +
-        '</div>'
+          : '<div class="detail-section"><div class="auto-dispatch-box"><strong>کد تحویل (OTP) برای ارائه به راننده: ۱۲۳۴۵۶</strong><br/>پس از تحویل و امضای دستی، رسید نهایی در همین صفحه قابل دانلود خواهد بود.</div></div>') +
+        '<div class="detail-section"><h4>ثبت یادداشت یا گزارش مغایرت مغازه‌دار</h4>' +
+        '<div class="action-row" style="align-items:stretch">' +
+        '<input id="shopkeeper-issue-note" class="field-control" style="flex:1;min-width:180px" type="text" placeholder="توضیح مغازه‌دار (مثلاً کسری ۲ کارتن یا درخواست پیگیری)" />' +
+        '<button type="button" class="btn btn--soft btn--sm" id="btn-shopkeeper-report-issue">ثبت یادداشت / اختلاف مغازه‌دار</button>' +
+        '</div></div>' +
+        '<div class="detail-section"><h4>تاریخچه وضعیت</h4><ul class="timeline">' +
+        (dist.timeline || [])
+          .map(function (ev) {
+            return '<li><span>' + escapeHtml(ev.label) + '</span><span>' + escapeHtml(ev.at) + '</span></li>'
+          })
+          .join('') +
+        '</ul></div></div>'
 
       var dlBtn = $('#btn-shopkeeper-download-receipt', detailEl)
       if (dlBtn) {
@@ -3153,9 +3281,25 @@
       var issueBtn = $('#btn-shopkeeper-report-issue', detailEl)
       if (issueBtn) {
         issueBtn.addEventListener('click', function () {
-          dist.timeline.push({ label: 'یادداشت بررسی مغازه‌دار ثبت شد', at: currentTimeLabel() })
-          saveWorkspace(store)
-          showNotice('info', 'یادداشت ثبت شد', 'یادداشت مغازه‌دار برای سفارش ' + dist.code + ' ثبت گردید.')
+          var noteInput = $('#shopkeeper-issue-note', detailEl)
+          var noteText = (noteInput ? noteInput.value : '').trim()
+          issueBtn.disabled = true
+          apiRequest('/api/v1/distributions/' + encodeURIComponent(dist.id) + '/issues', {
+            method: 'POST',
+            body: JSON.stringify({ note: noteText }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.distribution) {
+                issueBtn.disabled = false
+                return
+              }
+              upsertDistribution(resp.data.distribution)
+              showNotice('info', 'یادداشت ثبت شد', 'یادداشت مغازه‌دار برای سفارش ' + dist.code + ' در تاریخچه ثبت گردید.')
+              renderShopkeeperDeliveries()
+            })
+            .catch(function () {
+              issueBtn.disabled = false
+            })
         })
       }
     }
@@ -3164,14 +3308,19 @@
       layoutEl.classList.remove('is-full')
       detailEl.hidden = false
 
-      var cheques = visibleChequesForUser(store, user)
+      var cheques = visibleCheques()
       var q = normalizeSearch(state.chequeSearch)
       var filtered = cheques.filter(function (c) {
         if (!q) return true
         return normalizeSearch([c.serial, c.bank, c.wholesalerName, c.dueDate].join(' ')).indexOf(q) !== -1
       })
 
-      if (!filtered.some(function (c) { return c.id === state.selectedChequeId }) && filtered.length) {
+      if (
+        !filtered.some(function (c) {
+          return c.id === state.selectedChequeId
+        }) &&
+        filtered.length
+      ) {
         state.selectedChequeId = filtered[0].id
       }
 
@@ -3270,11 +3419,23 @@
       var confirmBtn = $('#btn-confirm-cheque-handover', detailEl)
       if (confirmBtn) {
         confirmBtn.addEventListener('click', function () {
-          chq.shopkeeperConfirmed = true
-          chq.events.push({ label: 'تأیید تحویل چک توسط مغازه‌دار', at: currentTimeLabel() })
-          saveWorkspace(store)
-          showNotice('success', 'تحویل چک تأیید شد', 'تأیید شما برای چک سریال ' + toFaDigits(chq.serial) + ' ثبت شد.')
-          renderShopkeeperCheques()
+          confirmBtn.disabled = true
+          apiRequest('/api/v1/cheques/' + encodeURIComponent(chq.id), {
+            method: 'PATCH',
+            body: JSON.stringify({ action: 'CONFIRM_HANDOVER' }),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.cheque) {
+                confirmBtn.disabled = false
+                return
+              }
+              upsertCheque(resp.data.cheque)
+              showNotice('success', 'تحویل چک تأیید شد', 'تأیید شما برای چک سریال ' + toFaDigits(chq.serial) + ' ثبت شد.')
+              renderShopkeeperCheques()
+            })
+            .catch(function () {
+              confirmBtn.disabled = false
+            })
         })
       }
     }
@@ -3285,7 +3446,7 @@
       layoutEl.classList.add('is-full')
       detailEl.hidden = true
 
-      var dists = visibleDistributionsForUser(store, user)
+      var dists = visibleDistributions()
       var scopedDists =
         state.reportPeriod === 'DAILY'
           ? dists.filter(function (d) {
@@ -3308,7 +3469,7 @@
         if (d.proof) totalDelivered += st.deliveredTotal
       })
 
-      var cheques = visibleChequesForUser(store, user)
+      var cheques = visibleCheques()
       var clearedSum = 0
       var pendingChequeSum = 0
       var bouncedSum = 0
@@ -3418,7 +3579,11 @@
               ].join(',')
             )
           })
-          triggerDownload('barino-report-' + state.reportPeriod.toLowerCase() + '.csv', '\uFEFF' + lines.join('\n'), 'text/csv;charset=utf-8')
+          triggerDownload(
+            'barino-report-' + state.reportPeriod.toLowerCase() + '.csv',
+            '\uFEFF' + lines.join('\n'),
+            'text/csv;charset=utf-8'
+          )
           showNotice('success', 'فایل گزارش ذخیره شد', 'گزارش با فرمت CSV آماده و دانلود شد.')
         })
       }
@@ -3426,10 +3591,32 @@
 
     function downloadReceiptFile(dist) {
       var stats = computeDiscrepancyStats(dist)
+      var itemRowsHtml = (dist.items || [])
+        .map(function (it) {
+          var delivered = it.deliveredQty == null ? it.plannedQty : it.deliveredQty
+          var diff = Number(delivered) - Number(it.plannedQty)
+          return (
+            '<tr><td style="padding:8px;border:1px solid #d7e2dd">' +
+            escapeHtml(it.name) +
+            '</td><td style="padding:8px;border:1px solid #d7e2dd">' +
+            toFaDigits(it.plannedQty) +
+            ' ' +
+            escapeHtml(it.unit || '') +
+            '</td><td style="padding:8px;border:1px solid #d7e2dd">' +
+            toFaDigits(delivered) +
+            ' ' +
+            escapeHtml(it.unit || '') +
+            '</td><td style="padding:8px;border:1px solid #d7e2dd">' +
+            (diff === 0 ? 'بدون اختلاف' : toFaDigits(diff)) +
+            '</td></tr>'
+          )
+        })
+        .join('')
+
       var html =
         '<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"/><title>رسید ' +
         escapeHtml(dist.code) +
-        '</title></head><body style="font-family:Tahoma,sans-serif;padding:24px;line-height:1.9">' +
+        '</title></head><body style="font-family:Tahoma,sans-serif;padding:24px;line-height:1.9;color:#10201d">' +
         '<h1>رسید دیجیتال تحویل کالا — بارینو</h1>' +
         '<p><strong>کد توزیع:</strong> ' +
         escapeHtml(dist.code) +
@@ -3438,21 +3625,33 @@
         '</p>' +
         '<p><strong>مغازه:</strong> ' +
         escapeHtml(dist.shopName) +
-        ' | <strong>راننده:</strong> ' +
-        escapeHtml(dist.driverName) +
+        ' (' +
+        escapeHtml(dist.shopAddress || '') +
+        ') | <strong>راننده:</strong> ' +
+        escapeHtml(dist.driverName || '—') +
         '</p>' +
         '<p><strong>زمان تحویل:</strong> ' +
         escapeHtml((dist.proof && dist.proof.deliveredAt) || dist.dateJalali) +
-        ' | <strong>مهر شواهد:</strong> ' +
+        ' | <strong>تحویل‌گیرنده:</strong> ' +
+        escapeHtml((dist.proof && dist.proof.signerName) || '—') +
+        ' | <strong>مهر شواهد:</strong> <code>' +
         escapeHtml((dist.proof && dist.proof.sealHash) || '—') +
-        '</p>' +
+        '</code></p>' +
+        '<table style="width:100%;border-collapse:collapse;margin:14px 0">' +
+        '<thead><tr style="background:#eef6f3"><th style="padding:8px;border:1px solid #d7e2dd;text-align:right">کالا</th><th style="padding:8px;border:1px solid #d7e2dd;text-align:right">درخواستی</th><th style="padding:8px;border:1px solid #d7e2dd;text-align:right">تحویلی واقعی</th><th style="padding:8px;border:1px solid #d7e2dd;text-align:right">اختلاف</th></tr></thead>' +
+        '<tbody>' +
+        itemRowsHtml +
+        '</tbody></table>' +
         '<p><strong>جمع درخواستی:</strong> ' +
         toFaDigits(stats.plannedTotal) +
         ' | <strong>جمع تحویلی:</strong> ' +
         toFaDigits(stats.deliveredTotal) +
         '</p>' +
-        (dist.proof && dist.proof.signatureDataUrl
-          ? '<p><strong>امضای دستی مغازه‌دار:</strong><br/><img src="' + dist.proof.signatureDataUrl + '" alt="امضا"/></p>'
+        (dist.discrepancyReason
+          ? '<p style="padding:10px;background:#fff7e6;border:1px solid #f2cf94;border-radius:6px"><strong>علت اختلاف:</strong> ' +
+            escapeHtml(dist.discrepancyReason) +
+            (dist.discrepancyNote ? ' — ' + escapeHtml(dist.discrepancyNote) : '') +
+            '</p>'
           : '') +
         '</body></html>'
       triggerDownload('receipt-' + dist.code + '.html', html, 'text/html;charset=utf-8')
@@ -3482,18 +3681,23 @@
       layoutEl.classList.remove('is-full')
       detailEl.hidden = false
 
-      var shops = visibleShopsForUser(store, user)
+      var shops = visibleShops()
       var q = normalizeSearch(state.shopSearch)
       var filtered = shops.filter(function (s) {
         if (!q) return true
         return normalizeSearch([s.name, s.ownerName, s.mobile, s.address].join(' ')).indexOf(q) !== -1
       })
 
-      if (!filtered.some(function (s) { return s.id === state.selectedShopId }) && filtered.length) {
+      if (
+        !filtered.some(function (s) {
+          return s.id === state.selectedShopId
+        }) &&
+        filtered.length
+      ) {
         state.selectedShopId = filtered[0].id
       }
 
-      var allDists = visibleDistributionsForUser(store, user)
+      var allDists = visibleDistributions()
 
       primaryEl.innerHTML =
         '<div class="panel-card">' +
@@ -3634,6 +3838,7 @@
 
     function renderAll() {
       applySidebarShellClasses()
+      renderHeroKpis()
       syncSidebarIndicators()
       renderTabs()
       renderGlobalSearchResults()

@@ -7,7 +7,9 @@ import {
 } from './helpers/auth'
 
 test.describe('بارینو — جریان احراز هویت، ثبت‌نام و ناوبری صفحات', () => {
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page, context }) => {
+    await context.clearCookies()
+    await page.request.post('/api/v1/__test/reset')
     await page.goto('/login.html')
     await page.evaluate(() => {
       localStorage.clear()
