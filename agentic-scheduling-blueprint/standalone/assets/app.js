@@ -137,11 +137,36 @@
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
   }
 
+  var API_BASE = (function () {
+    if (typeof window === 'undefined' || !window.location) return 'http://localhost:3001'
+    var loc = window.location
+    if (loc.protocol === 'file:') return 'http://localhost:3001'
+    var isLocal = loc.hostname === 'localhost' || loc.hostname === '127.0.0.1'
+    if (isLocal && loc.port && loc.port !== '3001' && loc.port !== '3100') {
+      return 'http://localhost:3001'
+    }
+    return ''
+  })()
+
+  function resolveApiUrl(url) {
+    if (!API_BASE) return url
+    return /^\/api\//.test(String(url || '')) ? API_BASE + url : url
+  }
+
+  function normalizeDistributionUrls(dist) {
+    if (dist && dist.proof) {
+      if (dist.proof.signatureDataUrl) dist.proof.signatureDataUrl = resolveApiUrl(dist.proof.signatureDataUrl)
+      if (dist.proof.cargoPhotoUrl) dist.proof.cargoPhotoUrl = resolveApiUrl(dist.proof.cargoPhotoUrl)
+      if (dist.proof.receiptPhotoUrl) dist.proof.receiptPhotoUrl = resolveApiUrl(dist.proof.receiptPhotoUrl)
+    }
+    return dist
+  }
+
   function apiRequest(url, options) {
     var opts = Object.assign(
       {
         method: 'GET',
-        credentials: 'same-origin',
+        credentials: API_BASE ? 'include' : 'same-origin',
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'Barino-Web',
@@ -150,7 +175,7 @@
       options || {}
     )
     return window
-      .fetch(url, opts)
+      .fetch(resolveApiUrl(url), opts)
       .then(function (response) {
         return response
           .json()
@@ -252,13 +277,14 @@
       shops: workspacePayload.shops || [],
       products: workspacePayload.products || [],
       drivers: workspacePayload.drivers || [],
-      distributions: workspacePayload.distributions || [],
+      distributions: (workspacePayload.distributions || []).map(normalizeDistributionUrls),
       cheques: workspacePayload.cheques || [],
     }
     var activeSignatureCleanup = null
 
     function upsertDistribution(dist) {
       if (!dist || !dist.id) return
+      normalizeDistributionUrls(dist)
       var idx = -1
       for (var i = 0; i < store.distributions.length; i += 1) {
         if (store.distributions[i].id === dist.id) {

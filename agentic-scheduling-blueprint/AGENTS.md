@@ -503,7 +503,7 @@ for those documents. Do not bypass this rule because the change looks small.
 ## 24. Runtime, Debugging Workflow and Vercel Deployment Rules
 
 - **Local development & server runtime:**
-  - Root `package.json` uses `"type": "module"`. Run locally via `npm run dev` or `npm start` (`node server.js`, serving `agentic-scheduling-blueprint/standalone` on `PORT`, defaulting to `3000`, and `3100` during Playwright runs). Do not use CommonJS `standalone/serve.js` under the ESM root.
+  - Root `package.json` uses `"type": "module"`. Run locally via `npm run dev` or `npm start` (`node server.js`, serving `agentic-scheduling-blueprint/standalone` on `PORT`, defaulting to `3001`, and `3100` during Playwright runs). Do not use CommonJS `standalone/serve.js` under the ESM root.
   - All shared demo operational state (distributions, stops, discrepancies, handwritten signatures, cargo/receipt photos, cheques, and reminders) persists across the three roles in `localStorage` (`barino.demo.workspace.v1`) alongside session state (`barino.demo.session.v1`).
 - **Debugging standards:**
   - Always inspect Playwright failure screenshots and `error-context.md` under `test-results/` before patching; verify both `desktop-chromium` (`1280×800`) and `mobile-chromium` (`390×844`) for RTL direction and `scrollWidth <= clientWidth + 1` (wrap wide `.item-table` blocks in `.table-scroll` so mobile never overflows horizontally).

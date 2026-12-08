@@ -14,7 +14,7 @@ import { createUsersRouter } from './backend/routes/users.js'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
-const port = Number(process.env.PORT || 3000)
+const port = Number(process.env.PORT || 3001)
 const host = '0.0.0.0'
 const staticDir = path.join(__dirname, 'agentic-scheduling-blueprint', 'standalone')
 
@@ -58,11 +58,22 @@ const app = express()
 app.disable('x-powered-by')
 app.set('trust proxy', 1)
 
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('Referrer-Policy', 'same-origin')
-  next()
+  const origin = req.headers.origin
+  if (origin && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin)
+    res.setHeader('Vary', 'Origin')
+    res.setHeader('Access-Control-Allow-Credentials', 'true')
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-Requested-With')
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204)
+    }
+  }
+  return next()
 })
 
 if (process.env.BARINO_E2E_ISOLATION === '1') {

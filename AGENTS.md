@@ -510,7 +510,7 @@ for those documents. Do not bypass this rule because the change looks small.
 ## 24. دستورالعمل توسعه، اجرا و قواعد حفظ ظاهر (Runtime & Development Workflow)
 
 - **ساختار اجرایی سرور و دیتابیس محلی:**
-  - فایل `package.json` ریشه دارای `"type": "module"` است. اجرای محلی و تولیدی با دستور `npm run dev` یا `npm start` (`node server.js`) انجام می‌شود که روی پورت `PORT` (پیش‌فرض `3000`) فایل‌های استاتیک `agentic-scheduling-blueprint/standalone` و APIهای `/api/v1/*` متصل به SQLite (`backend/db.js`، مسیر پیش‌فرض `./data/barino.sqlite`) را سرو می‌کند.
+  - فایل `package.json` ریشه دارای `"type": "module"` است. اجرای محلی و تولیدی با دستور `npm run dev` یا `npm start` (`node server.js`) انجام می‌شود که روی پورت `PORT` (پیش‌فرض `3001`) فایل‌های استاتیک `agentic-scheduling-blueprint/standalone` و APIهای `/api/v1/*` متصل به SQLite (`backend/db.js`، مسیر پیش‌فرض `./data/barino.sqlite`) را سرو می‌کند.
   - مستندات کلیدی ریشه و پوشه `docs/`: طراحی کامل دیتابیس در `DATABASE-DESIGN.md` (ریشه)، طرح تست در `docs/test-plan.md`، مشخصات داشبوردها در `docs/dashboard-specification.md`، سفر کاربر در `docs/user-journey.md` و ماتریس دسترسی در `docs/role-permission-matrix.md`.
 - **اصول دیباگ و نگهداری:**
   - پیش از اصلاح خطاهای احتمالی تست، اسکرین‌شات‌ها و `error-context.md` در `test-results/` بررسی شوند و هر دو نمای دسکتاپ و موبایل از نظر RTL و نبود سرریز افقی (`scrollWidth <= clientWidth + 1`) تایید گردند.

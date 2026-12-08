@@ -113,11 +113,27 @@
     return { level: 'strong', label: 'قوی' }
   }
 
+  var API_BASE = (function () {
+    if (typeof window === 'undefined' || !window.location) return 'http://localhost:3001'
+    var loc = window.location
+    if (loc.protocol === 'file:') return 'http://localhost:3001'
+    var isLocal = loc.hostname === 'localhost' || loc.hostname === '127.0.0.1'
+    if (isLocal && loc.port && loc.port !== '3001' && loc.port !== '3100') {
+      return 'http://localhost:3001'
+    }
+    return ''
+  })()
+
+  function resolveApiUrl(url) {
+    if (!API_BASE) return url
+    return /^\/api\//.test(String(url || '')) ? API_BASE + url : url
+  }
+
   function apiRequest(url, options) {
     var opts = Object.assign(
       {
         method: 'GET',
-        credentials: 'same-origin',
+        credentials: API_BASE ? 'include' : 'same-origin',
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'Barino-Web',
@@ -126,7 +142,7 @@
       options || {}
     )
     return window
-      .fetch(url, opts)
+      .fetch(resolveApiUrl(url), opts)
       .then(function (response) {
         return response
           .json()
