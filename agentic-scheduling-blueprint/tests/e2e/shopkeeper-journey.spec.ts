@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { assertRtlAndScrollBehavior, loginWithDemoRole } from './helpers/auth'
+import { assertRtlAndScrollBehavior, fillOtpCode, loginWithDemoRole } from './helpers/auth'
 
 test.describe('سفر کاربر — مغازه‌دار (Shopkeeper User Journey)', () => {
   test.beforeEach(async ({ page, context }) => {
@@ -125,5 +125,122 @@ test.describe('سفر کاربر — مغازه‌دار (Shopkeeper User Journe
     await receivedCard.click()
     await expect(page.getByTestId('shipment-items-list')).toContainText('تحویل‌شده')
     await expect(page.getByRole('button', { name: /دانلود رسید/ })).toBeVisible()
+  })
+
+  test('اتصال کامل سه داشبورد با ثبت‌نام راننده جدید و سوپری توکل: پذیرش بار، در مسیر و تحویل نهایی', async ({
+    page,
+  }) => {
+    // ۱. ثبت‌نام راننده جدید
+    await page.goto('/register.html')
+    await page.locator('input[name="accountType"][value="DRIVER"]').check({ force: true })
+    await page.locator('#register-name').fill('بهرام سلمانی')
+    await page.locator('#register-mobile').fill('09124445566')
+    await page.locator('#register-password').fill('Driver@1405!')
+    await page.locator('#register-confirm').fill('Driver@1405!')
+    await page.locator('#register-terms').check({ force: true })
+    await page.locator('#register-submit').click()
+    await fillOtpCode(page, '123456')
+    await page.locator('#otp-submit').click()
+    await page.waitForURL('**/dashboard.html')
+    await page.locator('#logout').click()
+    await page.waitForURL('**/login.html')
+
+    // ۲. ثبت‌نام مغازه‌دار جدید (سوپری توکل)
+    await page.goto('/register.html')
+    await page.locator('input[name="accountType"][value="SHOPKEEPER"]').check({ force: true })
+    await page.locator('#register-name').fill('سوپری توکل')
+    await page.locator('#register-mobile').fill('09126667788')
+    await page.locator('#register-password').fill('Shop@1405!')
+    await page.locator('#register-confirm').fill('Shop@1405!')
+    await page.locator('#register-terms').check({ force: true })
+    await page.locator('#register-submit').click()
+    await fillOtpCode(page, '123456')
+    await page.locator('#otp-submit').click()
+    await page.waitForURL('**/dashboard.html')
+    await page.locator('#logout').click()
+    await page.waitForURL('**/login.html')
+
+    // ۳. ورود عمده‌فروش، مشاهده راننده جدید در لیست کشویی و ثبت بار برای سوپری توکل
+    await loginWithDemoRole(page, 'WHOLESALE_OWNER')
+    await page.getByRole('button', { name: /لیست توزیع جدید/ }).click()
+    await page.locator('#dist-shop-input').fill('سوپری توکل')
+    await page.getByLabel(/نام کالا/).fill('کارتن روغن سرخ‌کردنی')
+    await page.getByLabel(/^تعداد$/).fill('4')
+    const driverOptionValue = await page
+      .locator('#dist-driver-select option', { hasText: 'بهرام سلمانی' })
+      .getAttribute('value')
+    expect(driverOptionValue).toBeTruthy()
+    await page.locator('#dist-driver-select').selectOption(String(driverOptionValue))
+    await page.getByRole('button', { name: /قفل نرخ و انتشار/ }).click()
+    await expect(page.locator('#workspace-alert')).toContainText('BRN-1405-106')
+    await page.locator('#logout').click()
+    await page.waitForURL('**/login.html')
+
+    // ۴. ورود راننده جدید، مشاهده بار در انتظار پذیرش، زدن «پذیرش بار» و ثم حرکت («در مسیر مغازه»)
+    await page.locator('#login-mobile').fill('09124445566')
+    await page.locator('#login-password').fill('Driver@1405!')
+    await page.locator('#login-submit').click()
+    await page.waitForURL('**/dashboard.html')
+
+    await page.locator('[data-drv-filter="AWAITING_ACCEPTANCE"]').click()
+    const stopCard = page.getByTestId('driver-stop-card').filter({ hasText: 'سوپری توکل' })
+    await expect(stopCard).toBeVisible()
+    await expect(stopCard).toContainText('در انتظار پذیرش')
+    await stopCard.click()
+
+    await page.locator('#btn-accept-shipment').click()
+    await expect(page.locator('#workspace-alert')).toContainText('بار پذیرفته شد')
+    await expect(page.getByTestId('stop-detail-panel')).toContainText('پذیرفته‌شده')
+
+    await page.locator('#btn-mark-enroute').click()
+    await expect(page.getByTestId('stop-detail-panel')).toContainText('در مسیر')
+    await page.locator('#logout').click()
+    await page.waitForURL('**/login.html')
+
+    // ۵. ورود سوپری توکل و مشاهده بار در راه به همراه نام راننده و وضعیت لحظه‌ای
+    await page.locator('#login-mobile').fill('09126667788')
+    await page.locator('#login-password').fill('Shop@1405!')
+    await page.locator('#login-submit').click()
+    await page.waitForURL('**/dashboard.html')
+
+    const incomingCard = page.getByTestId('incoming-shipment-card').filter({ hasText: 'BRN-1405-106' })
+    await expect(incomingCard).toBeVisible()
+    await expect(incomingCard).toContainText('بهرام سلمانی')
+    await expect(incomingCard).toContainText('در مسیر')
+    await incomingCard.click()
+    await expect(page.getByTestId('shipment-items-list')).toContainText('بهرام سلمانی')
+    await expect(page.getByTestId('shipment-items-list')).toContainText('در مسیر مغازه')
+    await page.locator('#logout').click()
+    await page.waitForURL('**/login.html')
+
+    // ۶. راننده تحویل را با OTP و امضا نهایی می‌کند و هر دو داشبورد وضعیت تحویل‌شده می‌بینند
+    await page.locator('#login-mobile').fill('09124445566')
+    await page.locator('#login-password').fill('Driver@1405!')
+    await page.locator('#login-submit').click()
+    await page.waitForURL('**/dashboard.html')
+    await page.getByTestId('driver-stop-card').filter({ hasText: 'BRN-1405-106' }).click()
+    await page.getByLabel(/کد تأیید مغازه‌دار/).fill('123456')
+    await page.getByRole('button', { name: /تأیید کد/ }).click()
+    const canvas = page.getByTestId('signature-canvas')
+    await canvas.scrollIntoViewIfNeeded()
+    const box = await canvas.boundingBox()
+    if (box) {
+      await page.mouse.move(box.x + 25, box.y + 35)
+      await page.mouse.down()
+      await page.mouse.move(box.x + 125, box.y + 55, { steps: 5 })
+      await page.mouse.up()
+    }
+    await page.getByLabel(/نام تحویل‌گیرنده/).fill('اکبر توکل')
+    await page.getByRole('button', { name: /ثبت نهایی تحویل/ }).click()
+    await expect(page.locator('#workspace-alert')).toContainText('تحویل با موفقیت ثبت شد')
+    await page.locator('#logout').click()
+    await page.waitForURL('**/login.html')
+
+    await page.locator('#login-mobile').fill('09126667788')
+    await page.locator('#login-password').fill('Shop@1405!')
+    await page.locator('#login-submit').click()
+    await page.waitForURL('**/dashboard.html')
+    const deliveredToShop = page.getByTestId('incoming-shipment-card').filter({ hasText: 'BRN-1405-106' })
+    await expect(deliveredToShop).toContainText('تحویل‌شده')
   })
 })

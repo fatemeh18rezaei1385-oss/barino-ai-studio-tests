@@ -1,4 +1,69 @@
-import { normalizeMobile } from './security.js'
+import { generateId, normalizeMobile, normalizeSearch, nowUtcIso } from './security.js'
+
+const STATUS_LABELS_FA = {
+  PENDING: 'در انتظار تخصیص',
+  ASSIGNED: 'در انتظار پذیرش',
+  PICKED_UP: 'بارگیری‌شده',
+  EN_ROUTE: 'در مسیر',
+  DELIVERED: 'تحویل‌شده',
+  DELIVERED_WITH_DISCREPANCY: 'تحویل با اختلاف',
+  FAILED: 'تحویل ناموفق',
+  CANCELLED: 'لغوشده',
+}
+
+export function syncDriversFromUsers(db) {
+  const driverUsers = db
+    .prepare(
+      `SELECT id, full_name, mobile, status, created_at_utc
+       FROM users
+       WHERE primary_role_code = 'DRIVER'`
+    )
+    .all()
+
+  const findByUserOrMobile = db.prepare(
+    `SELECT id, user_id, display_name, availability_status
+     FROM driver_profiles
+     WHERE user_id = ? OR mobile = ?
+     LIMIT 1`
+  )
+  const insertProfile = db.prepare(
+    `INSERT INTO driver_profiles (
+      id, user_id, wholesaler_id, display_name, mobile, vehicle_type,
+      plate_number, capacity_label, kyc_status, availability_status, created_at_utc
+    ) VALUES (?, ?, NULL, ?, ?, 'خودروی ثبت‌نامی', 'در انتظار ثبت', 'استاندارد', 'PENDING', 'AVAILABLE', ?)`
+  )
+  const updateProfile = db.prepare(
+    `UPDATE driver_profiles
+     SET user_id = ?, display_name = ?, availability_status = ?
+     WHERE id = ?`
+  )
+
+  for (const u of driverUsers) {
+    const mobile = normalizeMobile(u.mobile)
+    const existing = findByUserOrMobile.get(u.id, mobile)
+    if (!existing) {
+      if (u.status === 'ACTIVE') {
+        insertProfile.run(generateId('drv'), u.id, u.full_name, mobile, u.created_at_utc || nowUtcIso())
+      }
+      continue
+    }
+
+    const nextAvailability =
+      u.status === 'SUSPENDED'
+        ? 'SUSPENDED'
+        : existing.availability_status === 'SUSPENDED' && u.status === 'ACTIVE'
+          ? 'AVAILABLE'
+          : existing.availability_status
+
+    if (
+      existing.user_id !== u.id ||
+      existing.display_name !== u.full_name ||
+      existing.availability_status !== nextAvailability
+    ) {
+      updateProfile.run(u.id, u.full_name, nextAvailability, existing.id)
+    }
+  }
+}
 
 export function hydrateDistribution(db, distRow) {
   if (!distRow) return null
@@ -62,6 +127,13 @@ export function hydrateDistribution(db, distRow) {
       }
     : null
 
+  const acceptedAtUtc = distRow.accepted_at_utc || null
+  const awaitingAcceptance = distRow.status === 'ASSIGNED' && !acceptedAtUtc
+  const statusLabelFa =
+    distRow.status === 'ASSIGNED' && acceptedAtUtc
+      ? 'پذیرفته‌شده توسط راننده'
+      : STATUS_LABELS_FA[distRow.status] || distRow.status
+
   return {
     id: distRow.id,
     code: distRow.code,
@@ -76,10 +148,15 @@ export function hydrateDistribution(db, distRow) {
     shopMobile: distRow.shop_mobile || '',
     shopAddress: distRow.shop_address || '',
     driverId: distRow.current_driver_id || '',
+    driverUserId: distRow.driver_user_id || '',
     driverName: distRow.driver_name || 'تخصیص‌نشده',
     driverMobile: distRow.driver_mobile || '',
     routeOrder: distRow.route_order,
     status: distRow.status,
+    statusLabelFa,
+    awaitingAcceptance,
+    acceptedAtUtc,
+    isInTransit: distRow.status === 'PICKED_UP' || distRow.status === 'EN_ROUTE',
     dispatchMode: distRow.dispatch_mode,
     rateLocked: Boolean(distRow.rate_locked),
     deliveryFee: distRow.delivery_fee_irr,
@@ -137,6 +214,8 @@ const BASE_DIST_SELECT = `
          s.shop_name AS shop_name,
          s.mobile AS shop_mobile,
          s.address AS shop_address,
+         s.shopkeeper_user_id AS shopkeeper_user_id,
+         dp.user_id AS driver_user_id,
          dp.display_name AS driver_name,
          dp.mobile AS driver_mobile
   FROM delivery_lists dl
@@ -145,6 +224,17 @@ const BASE_DIST_SELECT = `
   JOIN shops s ON s.id = dl.shop_id
   LEFT JOIN driver_profiles dp ON dp.id = dl.current_driver_id
 `
+
+function shopBelongsToShopkeeper(shopRow, auth) {
+  if (!shopRow || !auth || !auth.user) return false
+  const mobile = normalizeMobile(auth.user.mobile)
+  if (shopRow.shopkeeper_user_id && shopRow.shopkeeper_user_id === auth.user.id) return true
+  if (shopRow.mobile && normalizeMobile(shopRow.mobile) === mobile && mobile.length === 11) return true
+  if (!shopRow.shopkeeper_user_id && (!shopRow.mobile || shopRow.mobile === '09120000000')) {
+    return normalizeSearch(shopRow.shop_name) === normalizeSearch(auth.user.fullName)
+  }
+  return false
+}
 
 export function getVisibleDistributions(db, auth) {
   const role = auth.user.accountType
@@ -157,24 +247,28 @@ export function getVisibleDistributions(db, auth) {
       .prepare(`${BASE_DIST_SELECT} WHERE dl.wholesaler_id = ? ORDER BY dl.created_at_utc DESC, dl.rowid DESC`)
       .all(auth.wholesalerProfile.id)
   } else if (role === 'DRIVER') {
+    syncDriversFromUsers(db)
     const mobile = normalizeMobile(auth.user.mobile)
     const drvId = auth.driverProfile ? auth.driverProfile.id : '__none__'
     rows = db
       .prepare(
         `${BASE_DIST_SELECT}
-         WHERE dl.current_driver_id = ? OR dp.mobile = ?
+         WHERE dl.current_driver_id = ? OR dp.user_id = ? OR dp.mobile = ?
          ORDER BY dl.route_order ASC, dl.created_at_utc DESC`
       )
-      .all(drvId, mobile)
+      .all(drvId, auth.user.id, mobile)
   } else if (role === 'SHOPKEEPER') {
     const mobile = normalizeMobile(auth.user.mobile)
     rows = db
       .prepare(
         `${BASE_DIST_SELECT}
-         WHERE s.shopkeeper_user_id = ? OR s.mobile = ?
+         WHERE s.shopkeeper_user_id = ?
+            OR s.mobile = ?
+            OR (s.shopkeeper_user_id IS NULL AND (s.mobile = '09120000000' OR s.mobile = ''))
          ORDER BY dl.created_at_utc DESC, dl.rowid DESC`
       )
       .all(auth.user.id, mobile)
+      .filter((r) => shopBelongsToShopkeeper(r, auth))
   }
   return rows.map((r) => hydrateDistribution(db, r))
 }
@@ -189,17 +283,16 @@ export function getDistributionIfAllowed(db, auth, distId) {
   } else if (role === 'WHOLESALE_OWNER') {
     allowed = Boolean(auth.wholesalerProfile && row.wholesaler_id === auth.wholesalerProfile.id)
   } else if (role === 'DRIVER') {
+    syncDriversFromUsers(db)
     const mobile = normalizeMobile(auth.user.mobile)
     allowed = Boolean(
       (auth.driverProfile && row.current_driver_id === auth.driverProfile.id) ||
+        (row.driver_user_id && row.driver_user_id === auth.user.id) ||
         (row.driver_mobile && normalizeMobile(row.driver_mobile) === mobile)
     )
   } else if (role === 'SHOPKEEPER') {
-    const mobile = normalizeMobile(auth.user.mobile)
-    const shopRow = db.prepare('SELECT shopkeeper_user_id, mobile FROM shops WHERE id = ?').get(row.shop_id)
-    allowed = Boolean(
-      shopRow && (shopRow.shopkeeper_user_id === auth.user.id || normalizeMobile(shopRow.mobile) === mobile)
-    )
+    const shopRow = db.prepare('SELECT shopkeeper_user_id, shop_name, mobile FROM shops WHERE id = ?').get(row.shop_id)
+    allowed = shopBelongsToShopkeeper(shopRow, auth)
   }
   if (!allowed) return { found: true, allowed: false, item: null }
   return { found: true, allowed: true, item: hydrateDistribution(db, row), rawRow: row }
@@ -232,10 +325,13 @@ export function getVisibleCheques(db, auth) {
     rows = db
       .prepare(
         `${BASE_CHEQUE_SELECT}
-         WHERE s.shopkeeper_user_id = ? OR s.mobile = ?
+         WHERE s.shopkeeper_user_id = ?
+            OR s.mobile = ?
+            OR (s.shopkeeper_user_id IS NULL AND (s.mobile = '09120000000' OR s.mobile = ''))
          ORDER BY c.created_at_utc DESC, c.rowid DESC`
       )
       .all(auth.user.id, mobile)
+      .filter((r) => shopBelongsToShopkeeper(r, auth))
   }
   return rows.map((r) => hydrateCheque(db, r))
 }
@@ -251,8 +347,10 @@ export function getChequeIfAllowed(db, auth, chequeId) {
   } else if (role === 'WHOLESALE_OWNER') {
     allowed = Boolean(auth.wholesalerProfile && row.wholesaler_id === auth.wholesalerProfile.id)
   } else if (role === 'SHOPKEEPER') {
-    const mobile = normalizeMobile(auth.user.mobile)
-    allowed = Boolean(row.shopkeeper_user_id === auth.user.id || normalizeMobile(row.shop_mobile) === mobile)
+    allowed = shopBelongsToShopkeeper(
+      { shopkeeper_user_id: row.shopkeeper_user_id, shop_name: row.shop_name, mobile: row.shop_mobile },
+      auth
+    )
   }
   if (!allowed) return { found: true, allowed: false, item: null }
   return { found: true, allowed: true, item: hydrateCheque(db, row), rawRow: row }
@@ -265,10 +363,52 @@ export function getVisibleShops(db, auth) {
     rows = db.prepare(`SELECT * FROM shops ORDER BY created_at_utc DESC, rowid ASC`).all()
   } else if (role === 'WHOLESALE_OWNER') {
     if (!auth.wholesalerProfile) return []
-    rows = db
+    const existingShops = db
       .prepare(`SELECT * FROM shops WHERE wholesaler_id = ? ORDER BY created_at_utc DESC, rowid ASC`)
       .all(auth.wholesalerProfile.id)
+    const mappedExisting = existingShops.map((s) => ({
+      id: s.id,
+      userId: s.shopkeeper_user_id || null,
+      name: s.shop_name,
+      ownerName: s.owner_name,
+      mobile: s.mobile,
+      address: s.address,
+      receivingHours: s.receiving_hours || '',
+    }))
+
+    const activeShopUsers = db
+      .prepare(
+        `SELECT id, full_name, mobile
+         FROM users
+         WHERE primary_role_code = 'SHOPKEEPER' AND status = 'ACTIVE'
+         ORDER BY rowid ASC`
+      )
+      .all()
+
+    for (const u of activeShopUsers) {
+      const mob = normalizeMobile(u.mobile)
+      const nameNorm = normalizeSearch(u.full_name)
+      const alreadyPresent = mappedExisting.some(
+        (s) =>
+          s.userId === u.id ||
+          (s.mobile && normalizeMobile(s.mobile) === mob) ||
+          normalizeSearch(s.name) === nameNorm
+      )
+      if (!alreadyPresent) {
+        mappedExisting.push({
+          id: `user_shop_${u.id}`,
+          userId: u.id,
+          name: u.full_name,
+          ownerName: u.full_name,
+          mobile: mob,
+          address: 'ثبت‌شده در سامانه بارینو',
+          receivingHours: '',
+        })
+      }
+    }
+    return mappedExisting
   } else if (role === 'DRIVER') {
+    syncDriversFromUsers(db)
     const mobile = normalizeMobile(auth.user.mobile)
     const drvId = auth.driverProfile ? auth.driverProfile.id : '__none__'
     rows = db
@@ -276,17 +416,24 @@ export function getVisibleShops(db, auth) {
         `SELECT DISTINCT s.* FROM shops s
          JOIN delivery_lists dl ON dl.shop_id = s.id
          LEFT JOIN driver_profiles dp ON dp.id = dl.current_driver_id
-         WHERE dl.current_driver_id = ? OR dp.mobile = ?`
+         WHERE dl.current_driver_id = ? OR dp.user_id = ? OR dp.mobile = ?`
       )
-      .all(drvId, mobile)
+      .all(drvId, auth.user.id, mobile)
   } else if (role === 'SHOPKEEPER') {
     const mobile = normalizeMobile(auth.user.mobile)
     rows = db
-      .prepare(`SELECT * FROM shops WHERE shopkeeper_user_id = ? OR mobile = ?`)
+      .prepare(
+        `SELECT * FROM shops
+         WHERE shopkeeper_user_id = ?
+            OR mobile = ?
+            OR (shopkeeper_user_id IS NULL AND (mobile = '09120000000' OR mobile = ''))`
+      )
       .all(auth.user.id, mobile)
+      .filter((r) => shopBelongsToShopkeeper(r, auth))
   }
   return rows.map((s) => ({
     id: s.id,
+    userId: s.shopkeeper_user_id || null,
     name: s.shop_name,
     ownerName: s.owner_name,
     mobile: s.mobile,
@@ -298,16 +445,30 @@ export function getVisibleShops(db, auth) {
 export function getVisibleDrivers(db, auth) {
   const role = auth.user.accountType
   if (role === 'SHOPKEEPER') return []
+  syncDriversFromUsers(db)
+
   let rows = []
   if (role === 'INTERNAL_OPS') {
-    rows = db.prepare(`SELECT * FROM driver_profiles ORDER BY created_at_utc DESC, rowid ASC`).all()
+    rows = db
+      .prepare(
+        `SELECT dp.*
+         FROM driver_profiles dp
+         LEFT JOIN users u ON u.id = dp.user_id
+         WHERE u.id IS NULL OR u.status = 'ACTIVE'
+         ORDER BY dp.created_at_utc DESC, dp.rowid ASC`
+      )
+      .all()
   } else if (role === 'WHOLESALE_OWNER') {
     if (!auth.wholesalerProfile) return []
     rows = db
       .prepare(
-        `SELECT * FROM driver_profiles
-         WHERE wholesaler_id = ? OR wholesaler_id IS NULL
-         ORDER BY rowid ASC`
+        `SELECT dp.*
+         FROM driver_profiles dp
+         LEFT JOIN users u ON u.id = dp.user_id
+         WHERE (dp.wholesaler_id = ? OR dp.wholesaler_id IS NULL)
+           AND dp.availability_status != 'SUSPENDED'
+           AND (u.id IS NULL OR u.status = 'ACTIVE')
+         ORDER BY dp.rowid ASC`
       )
       .all(auth.wholesalerProfile.id)
   } else if (role === 'DRIVER') {

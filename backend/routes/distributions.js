@@ -11,15 +11,23 @@ import {
   toFaDigits,
   toIntIRR,
 } from '../security.js'
-import { getDistributionIfAllowed, getVisibleDistributions } from '../serializers.js'
+import {
+  getDistributionIfAllowed,
+  getVisibleDistributions,
+  syncDriversFromUsers,
+} from '../serializers.js'
 
 export function suggestLeastLoadedDriver(db, wholesalerId) {
+  syncDriversFromUsers(db)
   const activeDrivers = db
     .prepare(
-      `SELECT id, display_name, mobile, vehicle_type, plate_number, capacity_label
-       FROM driver_profiles
-       WHERE (wholesaler_id = ? OR wholesaler_id IS NULL) AND availability_status != 'SUSPENDED'
-       ORDER BY rowid ASC`
+      `SELECT dp.id, dp.display_name, dp.mobile, dp.vehicle_type, dp.plate_number, dp.capacity_label
+       FROM driver_profiles dp
+       LEFT JOIN users u ON u.id = dp.user_id
+       WHERE (dp.wholesaler_id = ? OR dp.wholesaler_id IS NULL)
+         AND dp.availability_status != 'SUSPENDED'
+         AND (u.id IS NULL OR u.status = 'ACTIVE')
+       ORDER BY dp.rowid ASC`
     )
     .all(wholesalerId)
 
@@ -70,7 +78,23 @@ export function createDistributionsRouter({ db, saveEvidenceAsset }) {
   router.use(requireAuth)
 
   router.get('/', requirePermission(db, 'dist:read'), (req, res) => {
-    return res.json({ distributions: getVisibleDistributions(db, req.auth) })
+    const statusParam = String((req.query && req.query.status) || '').trim().toUpperCase()
+    let list = getVisibleDistributions(db, req.auth)
+    if (statusParam) {
+      if (statusParam === 'AWAITING_ACCEPTANCE' || statusParam === 'PENDING_ACCEPTANCE') {
+        list = list.filter((d) => d.awaitingAcceptance)
+      } else if (statusParam === 'IN_TRANSIT') {
+        list = list.filter((d) => d.status === 'EN_ROUTE' || d.status === 'PICKED_UP')
+      } else {
+        list = list.filter((d) => d.status === statusParam)
+      }
+    }
+    return res.json({ distributions: list, shipments: list })
+  })
+
+  router.get('/pending-acceptance', requirePermission(db, 'dist:read'), (req, res) => {
+    const pending = getVisibleDistributions(db, req.auth).filter((d) => d.awaitingAcceptance)
+    return res.json({ distributions: pending, shipments: pending })
   })
 
   router.get('/:id', requirePermission(db, 'dist:read'), (req, res) => {
@@ -130,14 +154,34 @@ export function createDistributionsRouter({ db, saveEvidenceAsset }) {
         })
       }
 
-      const shopIdInput = String(body.shopId || '').trim()
-      const shopNameInput = String(body.shopName || '').trim()
+      const shopIdInput = String(body.shopId || body.shop_id || '').trim()
+      const shopNameInput = String(body.shopName || body.shop_name || '').trim()
       if (!shopIdInput && !shopNameInput) {
         return res.status(400).json({ error: 'MISSING_SHOP', message: 'انتخاب یا ثبت مغازه الزامی است.' })
       }
 
       let shopRow = null
-      if (shopIdInput) {
+      let matchedShopUser = null
+      if (shopIdInput && shopIdInput.startsWith('user_shop_')) {
+        const targetUserId = shopIdInput.slice('user_shop_'.length)
+        matchedShopUser = db
+          .prepare(
+            `SELECT id, full_name, mobile
+             FROM users
+             WHERE id = ? AND primary_role_code = 'SHOPKEEPER' AND status = 'ACTIVE'`
+          )
+          .get(targetUserId)
+        if (!matchedShopUser) {
+          return res.status(404).json({ error: 'SHOP_NOT_FOUND', message: 'مغازه انتخاب‌شده یافت نشد.' })
+        }
+        shopRow = db
+          .prepare(
+            `SELECT * FROM shops
+             WHERE wholesaler_id = ? AND (shopkeeper_user_id = ? OR mobile = ?)
+             LIMIT 1`
+          )
+          .get(wh.id, matchedShopUser.id, normalizeMobile(matchedShopUser.mobile))
+      } else if (shopIdInput) {
         shopRow = db.prepare(`SELECT * FROM shops WHERE id = ? AND wholesaler_id = ?`).get(shopIdInput, wh.id)
         if (!shopRow) {
           return res.status(404).json({ error: 'SHOP_NOT_FOUND', message: 'مغازه انتخاب‌شده یافت نشد.' })
@@ -145,18 +189,46 @@ export function createDistributionsRouter({ db, saveEvidenceAsset }) {
       } else {
         const allWhShops = db.prepare(`SELECT * FROM shops WHERE wholesaler_id = ?`).all(wh.id)
         const normInput = normalizeSearch(shopNameInput)
-        shopRow = allWhShops.find((s) => normalizeSearch(s.shop_name).includes(normInput)) || null
+        shopRow =
+          allWhShops.find((s) => normalizeSearch(s.shop_name) === normInput) ||
+          (normInput.length >= 4 ? allWhShops.find((s) => normalizeSearch(s.shop_name).includes(normInput)) : null) ||
+          null
       }
 
-      const driverIdInput = String(body.driverId || '').trim()
+      if (!shopRow && !matchedShopUser) {
+        const typedMobile = normalizeMobile(body.newShopMobile || '')
+        const normInput = normalizeSearch(shopNameInput)
+        const activeShopUsers = db
+          .prepare(
+            `SELECT id, full_name, mobile
+             FROM users
+             WHERE primary_role_code = 'SHOPKEEPER' AND status = 'ACTIVE'`
+          )
+          .all()
+        matchedShopUser =
+          (typedMobile
+            ? activeShopUsers.find((u) => normalizeMobile(u.mobile) === typedMobile)
+            : null) ||
+          activeShopUsers.find((u) => normalizeSearch(u.full_name) === normInput) ||
+          null
+      }
+
+      const driverIdInput = String(body.driverId || body.driver_id || '').trim()
       let driverRow = null
       if (driverIdInput) {
+        syncDriversFromUsers(db)
         driverRow = db
           .prepare(
-            `SELECT * FROM driver_profiles
-             WHERE id = ? AND (wholesaler_id = ? OR wholesaler_id IS NULL) AND availability_status != 'SUSPENDED'`
+            `SELECT dp.*
+             FROM driver_profiles dp
+             LEFT JOIN users u ON u.id = dp.user_id
+             WHERE (dp.id = ? OR dp.user_id = ?)
+               AND (dp.wholesaler_id = ? OR dp.wholesaler_id IS NULL)
+               AND dp.availability_status != 'SUSPENDED'
+               AND (u.id IS NULL OR u.status = 'ACTIVE')
+             LIMIT 1`
           )
-          .get(driverIdInput, wh.id)
+          .get(driverIdInput, driverIdInput, wh.id)
         if (!driverRow) {
           return res.status(404).json({ error: 'DRIVER_NOT_FOUND', message: 'راننده انتخاب‌شده معتبر نیست.' })
         }
@@ -176,15 +248,29 @@ export function createDistributionsRouter({ db, saveEvidenceAsset }) {
       try {
         if (!shopRow) {
           const newShopId = generateId('shop')
-          const mobile = normalizeMobile(body.newShopMobile || '') || '09120000000'
+          const resolvedName = shopNameInput || (matchedShopUser ? matchedShopUser.full_name : '')
+          const mobile =
+            normalizeMobile(body.newShopMobile || '') ||
+            (matchedShopUser ? normalizeMobile(matchedShopUser.mobile) : '') ||
+            '09120000000'
           const address = String(body.newShopAddress || '').trim() || 'نشانی ثبت‌شده توسط عمده‌فروش'
           db.prepare(
             `INSERT INTO shops (id, wholesaler_id, shopkeeper_user_id, shop_name, owner_name, mobile, address, created_at_utc)
-             VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`
-          ).run(newShopId, wh.id, shopNameInput, shopNameInput, mobile, address, now)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            newShopId,
+            wh.id,
+            matchedShopUser ? matchedShopUser.id : null,
+            resolvedName,
+            matchedShopUser ? matchedShopUser.full_name : resolvedName,
+            mobile,
+            address,
+            now
+          )
           shopRow = db.prepare(`SELECT * FROM shops WHERE id = ?`).get(newShopId)
           shopCreated = {
             id: shopRow.id,
+            userId: shopRow.shopkeeper_user_id || null,
             name: shopRow.shop_name,
             ownerName: shopRow.owner_name,
             mobile: shopRow.mobile,
@@ -202,8 +288,8 @@ export function createDistributionsRouter({ db, saveEvidenceAsset }) {
             id, code, wholesaler_id, shop_id, current_driver_id, route_order,
             dispatch_date_tehran, date_jalali, month_key, is_today, status, dispatch_mode,
             rate_locked, delivery_fee_irr, planned_total_irr, delivered_total_irr,
-            discrepancy_reason, discrepancy_note, created_at_utc, updated_at_utc
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1, ?, ?, NULL, '', '', ?, ?)`
+            discrepancy_reason, discrepancy_note, accepted_at_utc, created_at_utc, updated_at_utc
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1, ?, ?, NULL, '', '', NULL, ?, ?)`
         ).run(
           distId,
           distCode,
@@ -338,9 +424,44 @@ export function createDistributionsRouter({ db, saveEvidenceAsset }) {
       return res.status(409).json({ error: 'TERMINAL_STATUS', message: 'وضعیت این سفارش نهایی شده است.' })
     }
 
-    const action = String(body.action || body.status || '').toUpperCase()
-    if (!['PICKED_UP', 'EN_ROUTE', 'DELAY', 'FAILED'].includes(action)) {
+    const rawAction = String(body.action || body.status || '').toUpperCase()
+    const action = rawAction === 'IN_TRANSIT' ? 'EN_ROUTE' : rawAction === 'ACCEPTED' ? 'ACCEPT' : rawAction
+    if (!['ACCEPT', 'PICKED_UP', 'EN_ROUTE', 'DELAY', 'FAILED'].includes(action)) {
       return res.status(400).json({ error: 'INVALID_ACTION', message: 'عملیات مسیر معتبر نیست.' })
+    }
+
+    if (action === 'ACCEPT') {
+      const startTransit = Boolean(body.startTransit || body.inTransit)
+      const nextStatus = startTransit ? 'EN_ROUTE' : currentStatus === 'PENDING' ? 'ASSIGNED' : currentStatus
+      const label = startTransit
+        ? 'بار توسط راننده پذیرفته شد و در مسیر مغازه قرار گرفت'
+        : 'بار توسط راننده پذیرفته شد'
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        db.prepare(
+          `UPDATE delivery_lists
+           SET status = ?, accepted_at_utc = COALESCE(accepted_at_utc, ?), updated_at_utc = ?
+           WHERE id = ?`
+        ).run(nextStatus, now, now, req.params.id)
+        db.prepare(
+          `INSERT INTO distribution_events (id, delivery_list_id, actor_user_id, event_type, label_fa, at_jalali, occurred_at_utc)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).run(generateId('ev'), req.params.id, req.auth.user.id, startTransit ? 'EN_ROUTE' : 'ACCEPTED', label, jalaliLabel, now)
+        writeAuditLog(db, {
+          actorUserId: req.auth.user.id,
+          actorRoleCode: role,
+          actionCode: 'DRIVER_SHIPMENT_ACCEPTED',
+          entityType: 'delivery_lists',
+          entityId: req.params.id,
+          metadata: { nextStatus, startTransit },
+          ipAddress: req.ip,
+        })
+        db.exec('COMMIT')
+      } catch {
+        db.exec('ROLLBACK')
+        return res.status(500).json({ error: 'ACCEPT_FAILED', message: 'خطا در ثبت پذیرش بار.' })
+      }
+      return res.json({ distribution: getDistributionIfAllowed(db, req.auth, req.params.id).item })
     }
 
     if (action === 'FAILED') {
@@ -392,15 +513,24 @@ export function createDistributionsRouter({ db, saveEvidenceAsset }) {
     const label = action === 'PICKED_UP' ? 'بارگیری از انبار ثبت شد' : 'راننده در مسیر مغازه است'
     db.exec('BEGIN IMMEDIATE')
     try {
-      db.prepare(`UPDATE delivery_lists SET status = ?, updated_at_utc = ? WHERE id = ?`).run(
-        action,
-        now,
-        req.params.id
-      )
+      db.prepare(
+        `UPDATE delivery_lists
+         SET status = ?, accepted_at_utc = COALESCE(accepted_at_utc, ?), updated_at_utc = ?
+         WHERE id = ?`
+      ).run(action, now, now, req.params.id)
       db.prepare(
         `INSERT INTO distribution_events (id, delivery_list_id, actor_user_id, event_type, label_fa, at_jalali, occurred_at_utc)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
       ).run(generateId('ev'), req.params.id, req.auth.user.id, action, label, jalaliLabel, now)
+      writeAuditLog(db, {
+        actorUserId: req.auth.user.id,
+        actorRoleCode: role,
+        actionCode: action === 'PICKED_UP' ? 'DRIVER_PICKED_UP' : 'DRIVER_EN_ROUTE',
+        entityType: 'delivery_lists',
+        entityId: req.params.id,
+        metadata: { status: action },
+        ipAddress: req.ip,
+      })
       db.exec('COMMIT')
     } catch {
       db.exec('ROLLBACK')
@@ -408,6 +538,58 @@ export function createDistributionsRouter({ db, saveEvidenceAsset }) {
     }
     return res.json({ distribution: getDistributionIfAllowed(db, req.auth, req.params.id).item })
   })
+
+  router.post(
+    '/:id/accept',
+    requireRoles(db, 'DRIVER'),
+    requirePermission(db, 'driver:route_update'),
+    (req, res) => {
+      const found = getDistributionIfAllowed(db, req.auth, req.params.id)
+      if (!found.found) return res.status(404).json({ error: 'NOT_FOUND', message: 'سفارش یافت نشد.' })
+      if (!found.allowed) {
+        return res.status(403).json({ error: 'FORBIDDEN', message: 'این سفارش به شما تخصیص نیافته است.' })
+      }
+      const currentStatus = found.rawRow.status
+      if (['DELIVERED', 'DELIVERED_WITH_DISCREPANCY', 'FAILED', 'CANCELLED'].includes(currentStatus)) {
+        return res.status(409).json({ error: 'TERMINAL_STATUS', message: 'وضعیت این سفارش نهایی شده است.' })
+      }
+      const now = nowUtcIso()
+      const { jalaliLabel } = tehranDateParts()
+      const body = req.body || {}
+      const startTransit = Boolean(body.startTransit || body.inTransit)
+      const nextStatus = startTransit ? 'EN_ROUTE' : currentStatus === 'PENDING' ? 'ASSIGNED' : currentStatus
+      const label = startTransit
+        ? 'بار توسط راننده پذیرفته شد و در مسیر مغازه قرار گرفت'
+        : 'بار توسط راننده پذیرفته شد'
+
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        db.prepare(
+          `UPDATE delivery_lists
+           SET status = ?, accepted_at_utc = COALESCE(accepted_at_utc, ?), updated_at_utc = ?
+           WHERE id = ?`
+        ).run(nextStatus, now, now, req.params.id)
+        db.prepare(
+          `INSERT INTO distribution_events (id, delivery_list_id, actor_user_id, event_type, label_fa, at_jalali, occurred_at_utc)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).run(generateId('ev'), req.params.id, req.auth.user.id, startTransit ? 'EN_ROUTE' : 'ACCEPTED', label, jalaliLabel, now)
+        writeAuditLog(db, {
+          actorUserId: req.auth.user.id,
+          actorRoleCode: req.auth.user.accountType,
+          actionCode: 'DRIVER_SHIPMENT_ACCEPTED',
+          entityType: 'delivery_lists',
+          entityId: req.params.id,
+          metadata: { nextStatus, startTransit },
+          ipAddress: req.ip,
+        })
+        db.exec('COMMIT')
+      } catch {
+        db.exec('ROLLBACK')
+        return res.status(500).json({ error: 'ACCEPT_FAILED', message: 'خطا در ثبت پذیرش بار.' })
+      }
+      return res.json({ distribution: getDistributionIfAllowed(db, req.auth, req.params.id).item })
+    }
+  )
 
   router.delete(
     '/:id',
@@ -484,13 +666,20 @@ export function createDistributionsRouter({ db, saveEvidenceAsset }) {
         dispatchMode = 'AUTO_EXTENSIBLE'
         suggestionReason = suggestion.reason
       } else {
-        const drvId = String(body.driverId || '').trim()
+        const drvId = String(body.driverId || body.driver_id || '').trim()
+        syncDriversFromUsers(db)
         driver = db
           .prepare(
-            `SELECT * FROM driver_profiles
-             WHERE id = ? AND (wholesaler_id = ? OR wholesaler_id IS NULL) AND availability_status != 'SUSPENDED'`
+            `SELECT dp.*
+             FROM driver_profiles dp
+             LEFT JOIN users u ON u.id = dp.user_id
+             WHERE (dp.id = ? OR dp.user_id = ?)
+               AND (dp.wholesaler_id = ? OR dp.wholesaler_id IS NULL)
+               AND dp.availability_status != 'SUSPENDED'
+               AND (u.id IS NULL OR u.status = 'ACTIVE')
+             LIMIT 1`
           )
-          .get(drvId, whId)
+          .get(drvId, drvId, whId)
         if (!driver) {
           return res.status(404).json({ error: 'DRIVER_NOT_FOUND', message: 'راننده انتخاب‌شده معتبر نیست.' })
         }
@@ -514,7 +703,7 @@ export function createDistributionsRouter({ db, saveEvidenceAsset }) {
            VALUES (?, ?, ?, ?, 'ACTIVE', ?, NULL)`
         ).run(generateId('asg'), req.params.id, driver.id, req.auth.user.id, now)
         db.prepare(
-          `UPDATE delivery_lists SET current_driver_id = ?, status = 'ASSIGNED', dispatch_mode = ?, updated_at_utc = ?
+          `UPDATE delivery_lists SET current_driver_id = ?, status = 'ASSIGNED', accepted_at_utc = NULL, dispatch_mode = ?, updated_at_utc = ?
            WHERE id = ?`
         ).run(driver.id, dispatchMode, now, req.params.id)
         db.prepare(
@@ -725,9 +914,9 @@ export function createDistributionsRouter({ db, saveEvidenceAsset }) {
 
         db.prepare(
           `UPDATE delivery_lists
-           SET status = ?, delivered_total_irr = ?, discrepancy_reason = ?, discrepancy_note = ?, updated_at_utc = ?
+           SET status = ?, accepted_at_utc = COALESCE(accepted_at_utc, ?), delivered_total_irr = ?, discrepancy_reason = ?, discrepancy_note = ?, updated_at_utc = ?
            WHERE id = ?`
-        ).run(nextStatus, deliveredTotalIrr, discrepancyReason, discrepancyNote, now, req.params.id)
+        ).run(nextStatus, now, deliveredTotalIrr, discrepancyReason, discrepancyNote, now, req.params.id)
 
         db.prepare(
           `UPDATE driver_assignments SET assignment_status = 'COMPLETED', ended_at_utc = ?

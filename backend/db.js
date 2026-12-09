@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS delivery_lists (
     delivered_total_irr INTEGER NULL CHECK (delivered_total_irr >= 0),
     discrepancy_reason TEXT NULL,
     discrepancy_note TEXT NULL,
+    accepted_at_utc TEXT NULL,
     created_at_utc TEXT NOT NULL,
     updated_at_utc TEXT NOT NULL
 ) STRICT;
@@ -579,8 +580,8 @@ function seedInitialDemoData(db, evidenceDir) {
       id, code, wholesaler_id, shop_id, current_driver_id, route_order,
       dispatch_date_tehran, date_jalali, month_key, is_today, status, dispatch_mode,
       rate_locked, delivery_fee_irr, planned_total_irr, delivered_total_irr,
-      discrepancy_reason, discrepancy_note, created_at_utc, updated_at_utc
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`
+      discrepancy_reason, discrepancy_note, accepted_at_utc, created_at_utc, updated_at_utc
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
   const insertItem = db.prepare(
     `INSERT INTO delivery_list_items (id, delivery_list_id, product_id, item_name_snapshot, unit_snapshot, unit_price_irr, planned_qty, delivered_qty)
@@ -596,7 +597,7 @@ function seedInitialDemoData(db, evidenceDir) {
   )
 
   // dist_101
-  insertDist.run('dist_101', 'BRN-1405-101', 'wh_demo_mohammadi', 'shop_ahmadi', 'drv_karimi', 1, tehranDate, '۱۴۰۵/۰۹/۱۱', '۱۴۰۵/۰۹', 1, 'EN_ROUTE', 'MANUAL', 1850000, 20500000, null, '', '', now, now)
+  insertDist.run('dist_101', 'BRN-1405-101', 'wh_demo_mohammadi', 'shop_ahmadi', 'drv_karimi', 1, tehranDate, '۱۴۰۵/۰۹/۱۱', '۱۴۰۵/۰۹', 1, 'EN_ROUTE', 'MANUAL', 1850000, 20500000, null, '', '', now, now, now)
   insertItem.run('itm_101_1', 'dist_101', 'prd_oil', 'کارتن روغن سرخ‌کردنی', 'کارتن', 1450000, 10, null)
   insertItem.run('itm_101_2', 'dist_101', 'prd_rice', 'کیسه برنج هاشمی ۱۰ کیلویی', 'کیسه', 1200000, 5, null)
   insertAssign.run('asg_101', 'dist_101', 'drv_karimi', 'usr_demo_owner', 'ACTIVE', now, null)
@@ -606,7 +607,7 @@ function seedInitialDemoData(db, evidenceDir) {
   insertDistEvent.run('ev_101_4', 'dist_101', 'usr_demo_driver', 'EN_ROUTE', 'در مسیر مغازه', '۱۴۰۵/۰۹/۱۱ · ۰۹:۱۵', now)
 
   // dist_102
-  insertDist.run('dist_102', 'BRN-1405-102', 'wh_demo_mohammadi', 'shop_alborz', 'drv_karimi', 2, tehranDate, '۱۴۰۵/۰۹/۱۱', '۱۴۰۵/۰۹', 1, 'ASSIGNED', 'AUTO_EXTENSIBLE', 1400000, 10480000, null, '', '', now, now)
+  insertDist.run('dist_102', 'BRN-1405-102', 'wh_demo_mohammadi', 'shop_alborz', 'drv_karimi', 2, tehranDate, '۱۴۰۵/۰۹/۱۱', '۱۴۰۵/۰۹', 1, 'ASSIGNED', 'AUTO_EXTENSIBLE', 1400000, 10480000, null, '', '', null, now, now)
   insertItem.run('itm_102_1', 'dist_102', 'prd_pasta', 'کارتن ماکارونی ۷۰۰ گرمی', 'کارتن', 680000, 8, null)
   insertItem.run('itm_102_2', 'dist_102', 'prd_tea', 'بسته چای ممتاز ۵۰۰ گرمی', 'بسته', 420000, 12, null)
   insertAssign.run('asg_102', 'dist_102', 'drv_karimi', 'usr_demo_owner', 'ACTIVE', now, null)
@@ -614,7 +615,7 @@ function seedInitialDemoData(db, evidenceDir) {
   insertDistEvent.run('ev_102_2', 'dist_102', 'usr_demo_owner', 'ASSIGNED', 'تخصیص به راننده (رضا کریمی)', '۱۴۰۵/۰۹/۱۱ · ۰۸:۴۵', now)
 
   // dist_103 (DELIVERED_WITH_DISCREPANCY)
-  insertDist.run('dist_103', 'BRN-1405-103', 'wh_demo_mohammadi', 'shop_negin', 'drv_karimi', 3, tehranDate, '۱۴۰۵/۰۹/۱۰', '۱۴۰۵/۰۹', 0, 'DELIVERED_WITH_DISCREPANCY', 'MANUAL', 1650000, 11800000, 10350000, 'کسری در بارگیری', 'یک کارتن روغن در انبار جا مانده بود و در فاکتور کسر شد.', now, now)
+  insertDist.run('dist_103', 'BRN-1405-103', 'wh_demo_mohammadi', 'shop_negin', 'drv_karimi', 3, tehranDate, '۱۴۰۵/۰۹/۱۰', '۱۴۰۵/۰۹', 0, 'DELIVERED_WITH_DISCREPANCY', 'MANUAL', 1650000, 11800000, 10350000, 'کسری در بارگیری', 'یک کارتن روغن در انبار جا مانده بود و در فاکتور کسر شد.', now, now, now)
   insertItem.run('itm_103_1', 'dist_103', 'prd_oil', 'کارتن روغن سرخ‌کردنی', 'کارتن', 1450000, 6, 5)
   insertItem.run('itm_103_2', 'dist_103', 'prd_milk', 'شیر پاستوریزه کم‌چرب (شانه)', 'شانه', 310000, 10, 10)
   insertAssign.run('asg_103', 'dist_103', 'drv_karimi', 'usr_demo_owner', 'COMPLETED', now, now)
@@ -631,12 +632,12 @@ function seedInitialDemoData(db, evidenceDir) {
   ).run('pod_103', 'dist_103', 'drv_karimi', 'seed_pod_103', 'مهدی ناصری', sig103, cargo103, rcpt103, 'seed-device', sha256Hex('BRN-1405-103|5|10'), '۱۴۰۵/۰۹/۱۰ · ۱۱:۲۰', now)
 
   // dist_104 (PENDING)
-  insertDist.run('dist_104', 'BRN-1405-104', 'wh_demo_mohammadi', 'shop_ahmadi', null, 4, tehranDate, '۱۴۰۵/۰۹/۱۱', '۱۴۰۵/۰۹', 1, 'PENDING', 'MANUAL', 950000, 4650000, null, '', '', now, now)
+  insertDist.run('dist_104', 'BRN-1405-104', 'wh_demo_mohammadi', 'shop_ahmadi', null, 4, tehranDate, '۱۴۰۵/۰۹/۱۱', '۱۴۰۵/۰۹', 1, 'PENDING', 'MANUAL', 950000, 4650000, null, '', '', null, now, now)
   insertItem.run('itm_104_1', 'dist_104', 'prd_milk', 'شیر پاستوریزه کم‌چرب (شانه)', 'شانه', 310000, 15, null)
   insertDistEvent.run('ev_104_1', 'dist_104', 'usr_demo_owner', 'CREATED', 'ثبت لیست توزیع توسط عمده‌فروش (در انتظار تخصیص راننده)', '۱۴۰۵/۰۹/۱۱ · ۱۰:۰۰', now)
 
   // dist_105 (DELIVERED)
-  insertDist.run('dist_105', 'BRN-1405-105', 'wh_demo_mohammadi', 'shop_ahmadi', 'drv_hosseini', 5, tehranDate, '۱۴۰۵/۰۹/۰۹', '۱۴۰۵/۰۹', 0, 'DELIVERED', 'MANUAL', 1100000, 11520000, 11520000, '', '', now, now)
+  insertDist.run('dist_105', 'BRN-1405-105', 'wh_demo_mohammadi', 'shop_ahmadi', 'drv_hosseini', 5, tehranDate, '۱۴۰۵/۰۹/۰۹', '۱۴۰۵/۰۹', 0, 'DELIVERED', 'MANUAL', 1100000, 11520000, 11520000, '', '', now, now, now)
   insertItem.run('itm_105_1', 'dist_105', 'prd_pasta', 'کارتن ماکارونی ۷۰۰ گرمی', 'کارتن', 680000, 12, 12)
   insertItem.run('itm_105_2', 'dist_105', 'prd_tea', 'بسته چای ممتاز ۵۰۰ گرمی', 'بسته', 420000, 8, 8)
   insertAssign.run('asg_105', 'dist_105', 'drv_hosseini', 'usr_demo_owner', 'COMPLETED', now, now)
@@ -690,6 +691,16 @@ export function initDatabase({ dbPath, evidenceDir }) {
 
   const db = new DatabaseSync(dbPath)
   db.exec(SCHEMA_SQL)
+  const dlColumns = db.prepare(`PRAGMA table_info(delivery_lists)`).all()
+  if (!dlColumns.some((c) => c.name === 'accepted_at_utc')) {
+    db.exec(`ALTER TABLE delivery_lists ADD COLUMN accepted_at_utc TEXT NULL`)
+  }
+  db.exec(
+    `UPDATE delivery_lists
+     SET accepted_at_utc = COALESCE(accepted_at_utc, updated_at_utc)
+     WHERE accepted_at_utc IS NULL
+       AND status IN ('PICKED_UP', 'EN_ROUTE', 'DELIVERED', 'DELIVERED_WITH_DISCREPANCY')`
+  )
   seedRolesAndPermissions(db)
   seedInitialDemoData(db, evidenceDir)
 

@@ -33,7 +33,9 @@ function buildApiRouter(ctx) {
   api.use('/auth', createAuthRouter({ db: ctx.db }))
   api.use('/users', createUsersRouter({ db: ctx.db }))
   api.use('/admin', createAdminRouter({ db: ctx.db }))
-  api.use('/distributions', createDistributionsRouter({ db: ctx.db, saveEvidenceAsset: ctx.saveEvidenceAsset }))
+  const distributionsRouter = createDistributionsRouter({ db: ctx.db, saveEvidenceAsset: ctx.saveEvidenceAsset })
+  api.use('/distributions', distributionsRouter)
+  api.use('/shipments', distributionsRouter)
   api.use('/cheques', createChequesRouter({ db: ctx.db }))
   api.use('/', createDirectoryRouter({ db: ctx.db, evidenceDir: ctx.evidenceDir }))
 

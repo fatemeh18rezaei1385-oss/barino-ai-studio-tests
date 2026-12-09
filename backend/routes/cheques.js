@@ -49,9 +49,31 @@ export function createChequesRouter({ db }) {
         })
       }
 
-      const shop = shopId
-        ? db.prepare(`SELECT * FROM shops WHERE id = ? AND wholesaler_id = ?`).get(shopId, wh.id)
-        : db.prepare(`SELECT * FROM shops WHERE wholesaler_id = ? ORDER BY rowid ASC LIMIT 1`).get(wh.id)
+      let shop = null
+      if (shopId.startsWith('user_shop_')) {
+        const targetUserId = shopId.slice('user_shop_'.length)
+        const shopUser = db
+          .prepare(`SELECT id, full_name, mobile FROM users WHERE id = ? AND primary_role_code = 'SHOPKEEPER' AND status = 'ACTIVE'`)
+          .get(targetUserId)
+        if (shopUser) {
+          shop = db
+            .prepare(`SELECT * FROM shops WHERE wholesaler_id = ? AND (shopkeeper_user_id = ? OR mobile = ?) LIMIT 1`)
+            .get(wh.id, shopUser.id, shopUser.mobile)
+          if (!shop) {
+            const newShopId = generateId('shop')
+            const ts = nowUtcIso()
+            db.prepare(
+              `INSERT INTO shops (id, wholesaler_id, shopkeeper_user_id, shop_name, owner_name, mobile, address, created_at_utc)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+            ).run(newShopId, wh.id, shopUser.id, shopUser.full_name, shopUser.full_name, shopUser.mobile, 'ثبت‌شده در سامانه بارینو', ts)
+            shop = db.prepare(`SELECT * FROM shops WHERE id = ?`).get(newShopId)
+          }
+        }
+      } else {
+        shop = shopId
+          ? db.prepare(`SELECT * FROM shops WHERE id = ? AND wholesaler_id = ?`).get(shopId, wh.id)
+          : db.prepare(`SELECT * FROM shops WHERE wholesaler_id = ? ORDER BY rowid ASC LIMIT 1`).get(wh.id)
+      }
       if (!shop) {
         return res.status(404).json({ error: 'SHOP_NOT_FOUND', message: 'مغازه انتخاب‌شده در دفتر شما یافت نشد.' })
       }

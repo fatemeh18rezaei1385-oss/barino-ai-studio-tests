@@ -14,12 +14,36 @@ import {
   hashPassword,
   isValidIranMobile,
   normalizeMobile,
+  normalizeSearch,
   nowUtcIso,
   sha256Hex,
   toEnDigits,
   toFaDigits,
   verifyPassword,
 } from '../security.js'
+import { syncDriversFromUsers } from '../serializers.js'
+
+function linkShopkeeperShops(db, user, mobile) {
+  const normMob = normalizeMobile(mobile || user.mobile)
+  db.prepare(`UPDATE shops SET shopkeeper_user_id = ? WHERE mobile = ? AND shopkeeper_user_id IS NULL`).run(
+    user.id,
+    normMob
+  )
+  const targetName = normalizeSearch(user.full_name)
+  if (!targetName) return
+  const unlinked = db
+    .prepare(
+      `SELECT id, shop_name FROM shops
+       WHERE shopkeeper_user_id IS NULL AND (mobile = '09120000000' OR mobile = '')`
+    )
+    .all()
+  const upd = db.prepare(`UPDATE shops SET shopkeeper_user_id = ?, mobile = ? WHERE id = ?`)
+  for (const s of unlinked) {
+    if (normalizeSearch(s.shop_name) === targetName) {
+      upd.run(user.id, normMob, s.id)
+    }
+  }
+}
 
 const MAX_LOGIN_ATTEMPTS = 5
 const LOCK_MINUTES = 15
@@ -237,10 +261,7 @@ export function createAuthRouter({ db }) {
           ).run(generateId('drv'), user.id, user.full_name, mobile, now)
         }
       } else if (user.primary_role_code === 'SHOPKEEPER') {
-        db.prepare(`UPDATE shops SET shopkeeper_user_id = ? WHERE mobile = ? AND shopkeeper_user_id IS NULL`).run(
-          user.id,
-          mobile
-        )
+        linkShopkeeperShops(db, user, mobile)
       }
 
       db.prepare(
@@ -366,6 +387,11 @@ export function createAuthRouter({ db }) {
       nowIso,
       user.id
     )
+    if (user.primary_role_code === 'DRIVER') {
+      syncDriversFromUsers(db)
+    } else if (user.primary_role_code === 'SHOPKEEPER') {
+      linkShopkeeperShops(db, user, mobile)
+    }
     db.prepare(
       `INSERT INTO user_sessions (id, user_id, refresh_token_hash, remember_me, user_agent, ip_address, expires_at_utc)
        VALUES (?, ?, ?, ?, ?, ?, ?)`

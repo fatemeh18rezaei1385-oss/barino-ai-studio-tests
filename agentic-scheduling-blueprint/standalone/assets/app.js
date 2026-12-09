@@ -25,9 +25,10 @@
   var STATUS_META = {
     DRAFT: { label: 'پیش‌نویس', cls: 'pending' },
     PENDING: { label: 'در انتظار تخصیص', cls: 'pending' },
-    ASSIGNED: { label: 'تخصیص‌یافته', cls: 'assigned' },
+    ASSIGNED: { label: 'در انتظار پذیرش', cls: 'pending' },
     PICKED_UP: { label: 'بارگیری‌شده', cls: 'assigned' },
     EN_ROUTE: { label: 'در مسیر', cls: 'en-route' },
+    IN_TRANSIT: { label: 'در مسیر', cls: 'en-route' },
     DELIVERED: { label: 'تحویل‌شده', cls: 'delivered' },
     DELIVERED_WITH_DISCREPANCY: { label: 'تحویل با اختلاف', cls: 'discrepancy' },
     FAILED: { label: 'تحویل ناموفق', cls: 'failed' },
@@ -236,8 +237,13 @@
     }
   }
 
-  function statusBadgeHtml(status, map) {
+  function statusBadgeHtml(status, map, dist) {
     var meta = (map || STATUS_META)[status] || { label: status, cls: 'pending' }
+    if (!map && dist && dist.status === 'ASSIGNED') {
+      meta = dist.acceptedAtUtc
+        ? { label: 'پذیرفته‌شده', cls: 'assigned' }
+        : { label: 'در انتظار پذیرش', cls: 'pending' }
+    }
     return '<span class="status-badge status-badge--' + escapeHtml(meta.cls) + '">' + escapeHtml(meta.label) + '</span>'
   }
 
@@ -1212,7 +1218,7 @@
                 ' · ' +
                 escapeHtml(d.code) +
                 '</strong>' +
-                statusBadgeHtml(d.status) +
+                statusBadgeHtml(d.status, null, d) +
                 '</div>' +
                 '<div class="data-row-meta">' +
                 '<span>راننده: ' +
@@ -1267,6 +1273,9 @@
           state.showNewDistForm = !state.showNewDistForm
           state.autoDispatchSuggestion = null
           renderOwnerDistributions()
+          if (state.showNewDistForm && typeof refreshWorkspace === 'function') {
+            refreshWorkspace({ updateDraftSelectsOnly: true })
+          }
         })
       }
 
@@ -1435,9 +1444,16 @@
             return
           }
 
-          var shopObj = (store.shops || []).filter(function (s) {
-            return normalizeSearch(s.name).indexOf(normalizeSearch(shopName)) !== -1
-          })[0]
+          var shopNorm = normalizeSearch(shopName)
+          var shopObj =
+            (store.shops || []).filter(function (s) {
+              return normalizeSearch(s.name) === shopNorm
+            })[0] ||
+            (shopNorm.length >= 4
+              ? (store.shops || []).filter(function (s) {
+                  return normalizeSearch(s.name).indexOf(shopNorm) !== -1
+                })[0]
+              : null)
 
           var drvId = ($('#dist-driver-select', newDistForm).value || '').trim()
           var publishBtn = $('#btn-publish-dist', newDistForm)
@@ -1631,7 +1647,7 @@
         '</h3><p class="panel-sub">' +
         escapeHtml(dist.code + ' · ' + dist.shopAddress) +
         '</p></div>' +
-        statusBadgeHtml(dist.status) +
+        statusBadgeHtml(dist.status, null, dist) +
         '</div>' +
         '<div class="data-row-meta">' +
         '<span>راننده: <strong>' +
@@ -1859,7 +1875,7 @@
                   '"><div class="data-row-top"><strong>' +
                   escapeHtml(st.code + ' · ' + st.shopName) +
                   '</strong>' +
-                  statusBadgeHtml(st.status) +
+                  statusBadgeHtml(st.status, null, st) +
                   '</div></button>'
                 )
               })
@@ -2285,9 +2301,13 @@
 
       var dists = visibleDistributions()
       var q = normalizeSearch(state.listSearch)
+      var awaitingCount = dists.filter(function (d) {
+        return d.status === 'ASSIGNED' && !d.acceptedAtUtc
+      }).length
       var filtered = dists.filter(function (d) {
         var isDone = d.status === 'DELIVERED' || d.status === 'DELIVERED_WITH_DISCREPANCY'
         var isClosed = isDone || d.status === 'FAILED' || d.status === 'CANCELLED'
+        if (state.listFilter === 'AWAITING_ACCEPTANCE' && !(d.status === 'ASSIGNED' && !d.acceptedAtUtc)) return false
         if (state.listFilter === 'OPEN' && isClosed) return false
         if (state.listFilter === 'DONE' && !isDone) return false
         if (!q) return true
@@ -2339,6 +2359,11 @@
         (state.listFilter === 'ALL' ? ' is-active' : '') +
         '" data-drv-filter="ALL">همه</button>' +
         '<button type="button" class="filter-pill' +
+        (state.listFilter === 'AWAITING_ACCEPTANCE' ? ' is-active' : '') +
+        '" data-drv-filter="AWAITING_ACCEPTANCE">در انتظار پذیرش' +
+        (awaitingCount ? ' (' + toFaDigits(awaitingCount) + ')' : '') +
+        '</button>' +
+        '<button type="button" class="filter-pill' +
         (state.listFilter === 'OPEN' ? ' is-active' : '') +
         '" data-drv-filter="OPEN">در انتظار / در مسیر</button>' +
         '<button type="button" class="filter-pill' +
@@ -2361,7 +2386,7 @@
                   ' · ' +
                   escapeHtml(d.shopName) +
                   '</strong>' +
-                  statusBadgeHtml(d.status) +
+                  statusBadgeHtml(d.status, null, d) +
                   '</div>' +
                   '<div class="data-row-meta"><span>' +
                   escapeHtml(d.code) +
@@ -2572,7 +2597,7 @@
           '</h3><p class="panel-sub">' +
           escapeHtml(stop.code + ' · تحویل ثبت‌شده در ' + stop.proof.deliveredAt) +
           '</p></div>' +
-          statusBadgeHtml(stop.status) +
+          statusBadgeHtml(stop.status, null, stop) +
           '</div>' +
           '<p class="alert alert--success" style="margin:0">تحویل با موفقیت ثبت شد و مدرک تحویل قفل گردید.</p>' +
           '<div class="table-scroll"><table class="item-table"><thead><tr><th>کالا</th><th>درخواستی</th><th>تحویلی واقعی</th><th>اختلاف</th></tr></thead><tbody>' +
@@ -2621,7 +2646,7 @@
           '</h3><p class="panel-sub">' +
           escapeHtml(stop.code + ' · ' + stop.shopAddress) +
           '</p></div>' +
-          statusBadgeHtml(stop.status) +
+          statusBadgeHtml(stop.status, null, stop) +
           '</div>' +
           '<div class="discrepancy-box"><strong>' +
           (stop.status === 'FAILED' ? 'تحویل ناموفق ثبت شده است' : 'این سفارش لغو شده است') +
@@ -2693,6 +2718,9 @@
         discrepancyInnerHtml +
         '</div>'
 
+      var awaitingAccept = stop.status === 'ASSIGNED' && !stop.acceptedAtUtc
+      var acceptedPendingTransit = stop.status === 'ASSIGNED' && Boolean(stop.acceptedAtUtc)
+
       detailEl.innerHTML =
         '<div class="panel-card" data-testid="stop-detail-panel">' +
         '<div class="panel-head-row"><div><h3>' +
@@ -2700,10 +2728,18 @@
         '</h3><p class="panel-sub">' +
         escapeHtml(stop.code + ' · ' + stop.shopAddress) +
         '</p></div>' +
-        statusBadgeHtml(stop.status) +
+        statusBadgeHtml(stop.status, null, stop) +
         '</div>' +
         '<div class="detail-section"><h4>۱. ثبت وضعیت مسیر و زمان</h4>' +
+        (awaitingAccept
+          ? '<p class="panel-sub" style="margin-bottom:8px">این بار در انتظار پذیرش شماست. پس از تأیید، «پذیرش بار» را بزنید و هنگام حرکت «در مسیر مغازه» را انتخاب کنید.</p>'
+          : acceptedPendingTransit
+            ? '<p class="panel-sub" style="color:var(--success);font-weight:700;margin-bottom:8px">بار پذیرفته شده است؛ هنگام حرکت به سمت مقصد دکمه «در مسیر مغازه» را بزنید.</p>'
+            : '') +
         '<div class="action-row">' +
+        (awaitingAccept
+          ? '<button type="button" class="btn btn--primary btn--sm" id="btn-accept-shipment">پذیرش بار</button>'
+          : '') +
         '<button type="button" class="btn btn--soft btn--sm" id="btn-mark-picked">ثبت بارگیری</button>' +
         '<button type="button" class="btn btn--soft btn--sm" id="btn-mark-enroute">در مسیر مغازه</button>' +
         '<button type="button" class="btn btn--warn btn--sm" id="btn-mark-delay">ثبت تأخیر</button>' +
@@ -2786,6 +2822,34 @@
           })
           .join('') +
         '</ul></div></div>'
+
+      var acceptBtn = $('#btn-accept-shipment', detailEl)
+      if (acceptBtn) {
+        acceptBtn.addEventListener('click', function () {
+          acceptBtn.disabled = true
+          apiRequest('/api/v1/distributions/' + encodeURIComponent(stop.id) + '/accept', {
+            method: 'POST',
+            body: JSON.stringify({}),
+          })
+            .then(function (resp) {
+              if (!resp.ok || !resp.data.distribution) {
+                acceptBtn.disabled = false
+                showNotice('error', 'پذیرش بار ناموفق بود', (resp.data && resp.data.message) || 'خطایی رخ داد.')
+                return
+              }
+              upsertDistribution(resp.data.distribution)
+              showNotice(
+                'success',
+                'بار پذیرفته شد',
+                'سفارش ' + stop.code + ' توسط شما پذیرفته شد. هنگام حرکت به سمت مقصد دکمه «در مسیر مغازه» را بزنید.'
+              )
+              renderAll()
+            })
+            .catch(function () {
+              acceptBtn.disabled = false
+            })
+        })
+      }
 
       var pickedBtn = $('#btn-mark-picked', detailEl)
       if (pickedBtn) {
@@ -3160,7 +3224,7 @@
                   '<div class="data-row-top"><strong>' +
                   escapeHtml(d.wholesalerName + ' · ' + d.code) +
                   '</strong>' +
-                  statusBadgeHtml(d.status) +
+                  statusBadgeHtml(d.status, null, d) +
                   '</div>' +
                   '<div class="data-row-meta"><span>مغازه: ' +
                   escapeHtml(d.shopName) +
@@ -3242,7 +3306,7 @@
         ' · ' +
         escapeHtml(dist.shopName) +
         '</p></div>' +
-        statusBadgeHtml(dist.status) +
+        statusBadgeHtml(dist.status, null, dist) +
         '</div>' +
         '<div class="table-scroll"><table class="item-table"><thead><tr><th>کالا</th><th>درخواستی</th><th>تحویلی واقعی</th><th>اختلاف</th></tr></thead><tbody>' +
         itemRows +
@@ -3282,7 +3346,22 @@
             '<div class="action-row">' +
             '<button type="button" class="btn btn--primary btn--sm" id="btn-shopkeeper-download-receipt">دانلود رسید</button>' +
             '</div></div>'
-          : '<div class="detail-section"><div class="auto-dispatch-box"><strong>کد تحویل (OTP) برای ارائه به راننده: ۱۲۳۴۵۶</strong><br/>پس از تحویل و امضای دستی، رسید نهایی در همین صفحه قابل دانلود خواهد بود.</div></div>') +
+          : '<div class="detail-section"><div class="auto-dispatch-box">' +
+            '<strong>وضعیت لحظه‌ای: ' +
+            escapeHtml(
+              dist.status === 'EN_ROUTE'
+                ? 'در مسیر مغازه (' + (dist.driverName || 'راننده') + ' در حال حرکت است)'
+                : dist.status === 'PICKED_UP'
+                  ? 'بارگیری‌شده در انبار توسط ' + (dist.driverName || 'راننده')
+                  : dist.status === 'ASSIGNED' && dist.acceptedAtUtc
+                    ? 'پذیرفته‌شده توسط راننده (' + (dist.driverName || 'راننده') + ')'
+                    : dist.status === 'ASSIGNED'
+                      ? 'ارجاع‌شده به راننده (' + (dist.driverName || 'راننده') + ' · در انتظار پذیرش)'
+                      : 'در انتظار تخصیص راننده'
+            ) +
+            '</strong><br/>' +
+            'کد تحویل (OTP) برای ارائه به راننده: <strong>۱۲۳۴۵۶</strong> — پس از تحویل و امضای دستی، رسید نهایی در همین صفحه قابل دانلود خواهد بود.' +
+            '</div></div>') +
         '<div class="detail-section"><h4>ثبت یادداشت یا گزارش مغایرت مغازه‌دار</h4>' +
         '<div class="action-row" style="align-items:stretch">' +
         '<input id="shopkeeper-issue-note" class="field-control" style="flex:1;min-width:180px" type="text" placeholder="توضیح مغازه‌دار (مثلاً کسری ۲ کارتن یا درخواست پیگیری)" />' +
@@ -3522,7 +3601,7 @@
             '</td><td>' +
             (d.proof ? toFaDigits(st.deliveredTotal) : '—') +
             '</td><td>' +
-            statusBadgeHtml(d.status) +
+            statusBadgeHtml(d.status, null, d) +
             '</td></tr>'
           )
         })
@@ -3825,7 +3904,7 @@
                   '"><div class="data-row-top"><strong>' +
                   escapeHtml(st.code) +
                   '</strong>' +
-                  statusBadgeHtml(st.status) +
+                  statusBadgeHtml(st.status, null, st) +
                   '</div><div class="data-row-meta"><span>راننده: ' +
                   escapeHtml(st.driverName || 'تخصیص‌نشده') +
                   '</span><span>' +
@@ -3878,6 +3957,131 @@
       else if (state.activeTab === 'shared-shops') renderShopsView()
       else renderReports()
     }
+
+    function hasUnsavedDriverWork() {
+      if (user.accountType !== 'DRIVER' || !state.deliveryDraft) return false
+      var d = state.deliveryDraft
+      if ((d.strokes && d.strokes.length) || d.cargoPhotoUrl || d.receiptPhotoUrl || d.otpCode || d.showFailedBox) {
+        return true
+      }
+      var stop = visibleDistributions().filter(function (item) {
+        return item.id === d.stopId
+      })[0]
+      if (!stop) return false
+      return (stop.items || []).some(function (it, idx) {
+        var baseline = it.deliveredQty == null ? Number(it.plannedQty) : Number(it.deliveredQty)
+        return Number(d.qtys && d.qtys[idx]) !== baseline
+      })
+    }
+
+    function isSafeToRerenderWorkspace() {
+      if (state.showNewDistForm || state.showNewChequeForm) return false
+      if (hasUnsavedDriverWork()) return false
+      var activeEl = document.activeElement
+      if (
+        activeEl &&
+        activeEl.closest &&
+        activeEl.closest('#workspace-panel') &&
+        /^(INPUT|TEXTAREA|SELECT)$/i.test(activeEl.tagName)
+      ) {
+        return false
+      }
+      return true
+    }
+
+    var syncInFlight = false
+    function refreshWorkspace(opts) {
+      if (syncInFlight || document.hidden) return
+      opts = opts || {}
+      syncInFlight = true
+      apiRequest('/api/v1/workspace')
+        .then(function (resp) {
+          syncInFlight = false
+          if (!resp.ok || !resp.data || !resp.data.user) return
+          store.shops = resp.data.shops || []
+          store.products = resp.data.products || []
+          store.drivers = resp.data.drivers || []
+          store.distributions = (resp.data.distributions || []).map(normalizeDistributionUrls)
+          store.cheques = resp.data.cheques || []
+
+          if (opts.updateDraftSelectsOnly && state.showNewDistForm) {
+            var drvSel = $('#dist-driver-select', primaryEl)
+            if (drvSel && document.activeElement !== drvSel) {
+              var currentVal = drvSel.value || state.distDraft.selectedDriverId || ''
+              drvSel.innerHTML =
+                '<option value="">انتخاب راننده (یا تخصیص بعدی)</option>' +
+                (store.drivers || [])
+                  .map(function (drv) {
+                    return (
+                      '<option value="' +
+                      escapeHtml(drv.id) +
+                      '"' +
+                      (currentVal === drv.id ? ' selected' : '') +
+                      '>' +
+                      escapeHtml(drv.name + ' (' + drv.vehicle + ')') +
+                      '</option>'
+                    )
+                  })
+                  .join('')
+            }
+            var shopListEl = $('[aria-label="فهرست مغازه‌داران"]', primaryEl)
+            if (shopListEl) {
+              var typedNorm = normalizeSearch(state.distDraft.shopName)
+              shopListEl.innerHTML = (store.shops || [])
+                .map(function (s) {
+                  var isPicked = normalizeSearch(s.name) === typedNorm
+                  return (
+                    '<button type="button" class="filter-pill' +
+                    (isPicked ? ' is-active' : '') +
+                    '" role="option" data-pick-shop="' +
+                    escapeHtml(s.name) +
+                    '">' +
+                    escapeHtml(s.name) +
+                    '</button>'
+                  )
+                })
+                .join('')
+              $$('[data-pick-shop]', shopListEl).forEach(function (chip) {
+                chip.addEventListener('click', function () {
+                  var picked = chip.getAttribute('data-pick-shop') || ''
+                  state.distDraft.shopName = picked
+                  var shopInput = $('#dist-shop-input', primaryEl)
+                  if (shopInput) shopInput.value = picked
+                  var extraEl = $('#dist-new-shop-extra', primaryEl)
+                  if (extraEl) extraEl.hidden = true
+                  $$('[data-pick-shop]', shopListEl).forEach(function (c) {
+                    c.classList.toggle(
+                      'is-active',
+                      normalizeSearch(c.getAttribute('data-pick-shop') || '') === normalizeSearch(picked)
+                    )
+                  })
+                })
+              })
+            }
+            return
+          }
+
+          if (isSafeToRerenderWorkspace()) {
+            renderAll()
+          } else {
+            renderHeroKpis()
+            syncSidebarIndicators()
+          }
+        })
+        .catch(function () {
+          syncInFlight = false
+        })
+    }
+
+    window.addEventListener('focus', function () {
+      refreshWorkspace()
+    })
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) refreshWorkspace()
+    })
+    window.setInterval(function () {
+      refreshWorkspace()
+    }, 10000)
 
     renderAll()
   }
