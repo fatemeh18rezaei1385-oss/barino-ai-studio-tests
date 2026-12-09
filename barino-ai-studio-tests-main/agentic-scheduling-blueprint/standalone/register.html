@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#08120f" />
+    <meta
+      name="description"
+      content="ثبت‌نام در بارینو — حساب صاحب عمده‌فروشی، راننده یا مغازه‌دار با تأیید موبایل"
+    />
+    <title>ثبت‌نام در بارینو | دفتر بار عمده‌فروشی</title>
+    <link
+      rel="preload"
+      href="assets/fonts/Vazirmatn-Variable.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="assets/auth.css" />
+  </head>
+  <body class="auth">
+    <div class="auth-shell">
+      <!-- Brand / role chain panel -->
+      <aside class="auth-story" aria-label="معرفی بارینو">
+        <div class="story-top">
+          <a class="brand" href="login.html" aria-label="بارینو، صفحه ورود">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round">
+                <path d="M3.5 21V10.5h12.8L24 18.2V21h-3.2" />
+                <path d="M3.5 21h3.4" />
+                <path d="M11 21h4.2" />
+                <path d="M16.3 14.5h4.9l3.4 3.6v2.9" />
+                <path d="M13.2 15.2V6.5h3.9" />
+                <circle cx="9.6" cy="23.6" r="2.3" fill="currentColor" stroke="none" />
+                <circle cx="25.1" cy="23.6" r="2.3" fill="currentColor" stroke="none" />
+              </svg>
+            </span>
+            <span>
+              <span class="brand-word">بارینو</span>
+              <span class="brand-sub">دفتر بار عمده‌فروشی</span>
+            </span>
+          </a>
+          <span class="story-badge">ثبت‌نام سه‌نقشی</span>
+        </div>
+
+        <div>
+          <h2 class="story-title">
+            سه نقش، یک زنجیره.<br />
+            <em>همه‌چیز مستند.</em>
+          </h2>
+          <p class="story-lead">
+            هر حساب، دفتر خودش را دارد: صاحب عمده‌فروشی توزیع را می‌چیند، راننده مسیر را می‌رود و
+            مغازه‌دار با امضای خودش تحویل را تأیید می‌کند.
+          </p>
+        </div>
+
+        <div class="story-body">
+          <ul class="role-chain">
+            <li>
+              <span class="chain-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 9.5V19h16V9.5" />
+                  <path d="M3 9.5L5 5h14l2 4.5" />
+                  <path d="M3 9.5a2.5 2.5 0 0 0 4.5 1.5 2.5 2.5 0 0 0 4.5 0 2.5 2.5 0 0 0 4.5 0 2.5 2.5 0 0 0 4.5-1.5" />
+                  <path d="M9.5 19v-4.5h5V19" />
+                </svg>
+              </span>
+              <span>
+                <strong>صاحب عمده‌فروشی</strong>
+                <span>لیست تحویل روز را می‌سازد و راننده را می‌فرستد.</span>
+              </span>
+              <span class="chain-step">۰۱</span>
+            </li>
+            <li>
+              <span class="chain-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 16.5V8h11v8.5" />
+                  <path d="M14 10.5h3.6l3.4 3.6v2.4h-2.4" />
+                  <circle cx="7.5" cy="18" r="2" />
+                  <circle cx="17.5" cy="18" r="2" />
+                </svg>
+              </span>
+              <span>
+                <strong>راننده</strong>
+                <span>به ترتیب مسیر می‌رود و تحویل را ثبت می‌کند.</span>
+              </span>
+              <span class="chain-step">۰۲</span>
+            </li>
+            <li>
+              <span class="chain-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 10l1.7-5h12.6L20 10" />
+                  <path d="M4 10v9h16v-9" />
+                  <path d="M4 10h16" />
+                  <path d="M8 19v-4h4v4" />
+                </svg>
+              </span>
+              <span>
+                <strong>مغازه‌دار</strong>
+                <span>بار را می‌بیند، مغایرت را می‌گوید و امضا می‌کند.</span>
+              </span>
+              <span class="chain-step">۰۳</span>
+            </li>
+          </ul>
+
+          <div class="story-reminder">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l7 3v5.2c0 4.3-2.9 7.5-7 8.8-4.1-1.3-7-4.5-7-8.8V6l7-3z" />
+              <path d="M8.6 12.2l2.3 2.3 4.5-4.7" />
+            </svg>
+            <div>
+              <strong>تأیید دو مرحله‌ای شماره</strong>
+              پس از ساخت حساب، کد ۶ رقمی پیامک‌شده را وارد کنید تا حساب فعال شود.
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Form panel -->
+      <main class="auth-panel">
+        <div class="panel-inner">
+          <div class="mobile-brand">
+            <span class="brand">
+              <span class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round">
+                  <path d="M3.5 21V10.5h12.8L24 18.2V21h-3.2" />
+                  <path d="M3.5 21h3.4" />
+                  <path d="M11 21h4.2" />
+                  <path d="M16.3 14.5h4.9l3.4 3.6v2.9" />
+                  <path d="M13.2 15.2V6.5h3.9" />
+                  <circle cx="9.6" cy="23.6" r="2.3" fill="currentColor" stroke="none" />
+                  <circle cx="25.1" cy="23.6" r="2.3" fill="currentColor" stroke="none" />
+                </svg>
+              </span>
+              <span>
+                <span class="brand-word">بارینو</span>
+                <span class="brand-sub">دفتر بار عمده‌فروشی</span>
+              </span>
+            </span>
+            <span class="demo-flag">نمایشی</span>
+          </div>
+
+          <!-- Step 1: account details -->
+          <section class="step" id="register-step" aria-labelledby="register-title">
+            <header class="panel-head">
+              <span class="panel-kicker">ثبت‌نام</span>
+              <h1 class="panel-title" id="register-title">دفتر بار خود را بسازید</h1>
+              <p class="panel-sub">
+                نقش خود را انتخاب کنید؛ شماره موبایل با یک کد ۶ رقمی تأیید می‌شود.
+              </p>
+            </header>
+
+            <div class="notice" id="register-alert" role="alert" aria-live="assertive" hidden></div>
+
+            <form id="register-form" class="form-stack" novalidate>
+              <fieldset class="role-fieldset">
+                <legend class="fieldset-label">نقش شما در بارینو</legend>
+                <div class="role-grid">
+                  <label class="role-option">
+                    <input type="radio" name="accountType" value="WHOLESALE_OWNER" checked />
+                    <span class="role-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M4 9.5V19h16V9.5" />
+                        <path d="M3 9.5L5 5h14l2 4.5" />
+                        <path d="M3 9.5a2.5 2.5 0 0 0 4.5 1.5 2.5 2.5 0 0 0 4.5 0 2.5 2.5 0 0 0 4.5 0 2.5 2.5 0 0 0 4.5-1.5" />
+                        <path d="M9.5 19v-4.5h5V19" />
+                      </svg>
+                    </span>
+                    <span class="role-title">صاحب عمده‌فروشی</span>
+                    <span class="role-desc">لیست توزیع می‌سازم</span>
+                  </label>
+
+                  <label class="role-option">
+                    <input type="radio" name="accountType" value="DRIVER" />
+                    <span class="role-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3 16.5V8h11v8.5" />
+                        <path d="M14 10.5h3.6l3.4 3.6v2.4h-2.4" />
+                        <circle cx="7.5" cy="18" r="2" />
+                        <circle cx="17.5" cy="18" r="2" />
+                      </svg>
+                    </span>
+                    <span class="role-title">راننده</span>
+                    <span class="role-desc">بار می‌برم و تحویل می‌دهم</span>
+                  </label>
+
+                  <label class="role-option">
+                    <input type="radio" name="accountType" value="SHOPKEEPER" />
+                    <span class="role-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M4 10l1.7-5h12.6L20 10" />
+                        <path d="M4 10v9h16v-9" />
+                        <path d="M4 10h16" />
+                        <path d="M8 19v-4h4v4" />
+                      </svg>
+                    </span>
+                    <span class="role-title">مغازه‌دار</span>
+                    <span class="role-desc">بار می‌گیرم و امضا می‌کنم</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <div class="field">
+                <label class="field-label" id="register-name-label" for="register-name">
+                  نام کسب‌وکار
+                </label>
+                <div class="control">
+                  <svg class="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="8.2" r="3.2" />
+                    <path d="M5.2 19.6c.7-3.5 3.3-5.3 6.8-5.3s6.1 1.8 6.8 5.3" />
+                  </svg>
+                  <input
+                    id="register-name"
+                    name="fullName"
+                    type="text"
+                    autocomplete="organization"
+                    placeholder="مثلاً پخش مواد غذایی محمدی"
+                    maxlength="80"
+                    aria-describedby="register-name-hint register-name-error"
+                  />
+                </div>
+                <p class="field-hint" id="register-name-hint">این نام روی رسید تحویل و یادآوری چک دیده می‌شود.</p>
+                <p class="field-error" id="register-name-error" hidden></p>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="register-mobile">شماره موبایل</label>
+                <div class="control">
+                  <svg class="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="7" y="2.6" width="10" height="18.8" rx="2.6" />
+                    <path d="M10.6 5.6h2.8" />
+                    <path d="M11 18.4h2" />
+                  </svg>
+                  <input
+                    id="register-mobile"
+                    name="mobile"
+                    type="tel"
+                    inputmode="numeric"
+                    dir="ltr"
+                    autocomplete="tel"
+                    placeholder="09121234567"
+                    maxlength="16"
+                    aria-describedby="register-mobile-hint register-mobile-error"
+                  />
+                </div>
+                <p class="field-hint" id="register-mobile-hint">کد تأیید به همین شماره پیامک می‌شود.</p>
+                <p class="field-error" id="register-mobile-error" hidden></p>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="register-password">
+                  <span>رمز عبور</span>
+                  <span class="optional">حداقل ۸ کاراکتر</span>
+                </label>
+                <div class="control">
+                  <svg class="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="4.5" y="10" width="15" height="10.3" rx="2.4" />
+                    <path d="M8 10V7.6a4 4 0 0 1 8 0V10" />
+                    <circle cx="12" cy="15" r="1.2" fill="currentColor" stroke="none" />
+                  </svg>
+                  <input
+                    id="register-password"
+                    name="password"
+                    type="password"
+                    dir="ltr"
+                    autocomplete="new-password"
+                    placeholder="حرف و رقم را ترکیب کنید"
+                    aria-describedby="password-strength register-password-error"
+                  />
+                  <button
+                    class="ghost-btn"
+                    type="button"
+                    data-toggle-password
+                    data-target="register-password"
+                    aria-label="نمایش رمز عبور"
+                    aria-pressed="false"
+                  >
+                    <svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                      <path d="M2.6 12S5.9 5.9 12 5.9 21.4 12 21.4 12 18.1 18.1 12 18.1 2.6 12 2.6 12z" />
+                      <circle cx="12" cy="12" r="2.9" />
+                    </svg>
+                    <svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true" hidden>
+                      <path d="M4 4l16 16" />
+                      <path d="M10.1 5.2A9.9 9.9 0 0 1 12 5c6.1 0 9.4 7 9.4 7a17.6 17.6 0 0 1-3.1 4.1" />
+                      <path d="M6.3 6.8A17.4 17.4 0 0 0 2.6 12S5.9 19 12 19a9.6 9.6 0 0 0 3.6-.7" />
+                      <path d="M10.1 10.2a3 3 0 0 0 4.1 4.2" />
+                    </svg>
+                  </button>
+                </div>
+                <div class="strength" id="password-strength" data-level="weak" role="status" aria-live="polite">
+                  <div class="strength-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+                  <span class="strength-label">ضعیف</span>
+                </div>
+                <p class="field-error" id="register-password-error" hidden></p>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="register-confirm">تکرار رمز عبور</label>
+                <div class="control">
+                  <svg class="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="4.5" y="10" width="15" height="10.3" rx="2.4" />
+                    <path d="M8 10V7.6a4 4 0 0 1 8 0V10" />
+                    <path d="M9.4 15.2l1.9 1.9 3.5-3.6" />
+                  </svg>
+                  <input
+                    id="register-confirm"
+                    name="confirmPassword"
+                    type="password"
+                    dir="ltr"
+                    autocomplete="new-password"
+                    placeholder="رمز عبور را دوباره وارد کنید"
+                    aria-describedby="register-confirm-error"
+                  />
+                  <button
+                    class="ghost-btn"
+                    type="button"
+                    data-toggle-password
+                    data-target="register-confirm"
+                    aria-label="نمایش رمز عبور"
+                    aria-pressed="false"
+                  >
+                    <svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                      <path d="M2.6 12S5.9 5.9 12 5.9 21.4 12 21.4 12 18.1 18.1 12 18.1 2.6 12 2.6 12z" />
+                      <circle cx="12" cy="12" r="2.9" />
+                    </svg>
+                    <svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true" hidden>
+                      <path d="M4 4l16 16" />
+                      <path d="M10.1 5.2A9.9 9.9 0 0 1 12 5c6.1 0 9.4 7 9.4 7a17.6 17.6 0 0 1-3.1 4.1" />
+                      <path d="M6.3 6.8A17.4 17.4 0 0 0 2.6 12S5.9 19 12 19a9.6 9.6 0 0 0 3.6-.7" />
+                      <path d="M10.1 10.2a3 3 0 0 0 4.1 4.2" />
+                    </svg>
+                  </button>
+                </div>
+                <p class="field-error" id="register-confirm-error" hidden></p>
+              </div>
+
+              <div class="field">
+                <label class="check" for="register-terms">
+                  <input
+                    type="checkbox"
+                    id="register-terms"
+                    name="terms"
+                    aria-describedby="register-terms-error"
+                  />
+                  <span class="box" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3.5 8.2l2.8 2.8 6-6" />
+                    </svg>
+                  </span>
+                  <span>
+                    قوانین استفاده و سیاست حریم خصوصی بارینو را می‌پذیرم و تأیید می‌کنم اطلاعات
+                    وارد‌شده متعلق به خودم یا کسب‌وکار من است.
+                  </span>
+                </label>
+                <p class="field-error" id="register-terms-error" hidden></p>
+              </div>
+
+              <button class="btn-primary" type="submit" id="register-submit">
+                <span class="spinner" aria-hidden="true" hidden></span>
+                <span class="btn-label">ساخت حساب</span>
+                <svg class="btn-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 12H5" />
+                  <path d="M11 18l-6-6 6-6" />
+                </svg>
+              </button>
+            </form>
+
+            <p class="auth-switch">
+              قبلاً ثبت‌نام کرده‌اید؟
+              <a href="login.html">ورود به حساب</a>
+            </p>
+
+            <p class="page-note">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M12 3l7 3v5.2c0 4.3-2.9 7.5-7 8.8-4.1-1.3-7-4.5-7-8.8V6l7-3z" />
+              </svg>
+              نسخه نمایشی · کد تأیید همیشه ۱۲۳۴۵۶ است و داده‌ها فقط در همین مرورگر می‌مانند
+            </p>
+          </section>
+
+          <!-- Step 2: OTP verification -->
+          <section class="step" id="otp-step" aria-labelledby="otp-title" hidden>
+            <header class="panel-head">
+              <span class="panel-kicker">تأیید شماره</span>
+              <h1 class="panel-title" id="otp-title">کد تأیید را وارد کنید</h1>
+              <p class="panel-sub">حساب ساخته شد؛ فقط یک قدم تا فعال‌سازی دفتر بار باقی است.</p>
+            </header>
+
+            <div class="otp-head">
+              <span class="otp-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="5" width="18" height="14" rx="2.4" />
+                  <path d="M4 7.2l8 6 8-6" />
+                </svg>
+              </span>
+              <div>
+                <h2>پیامک تأیید</h2>
+                <p>
+                  کد ۶ رقمی به <strong id="otp-mobile">—</strong> ارسال شد.
+                </p>
+              </div>
+            </div>
+
+            <div class="notice" id="otp-alert" role="alert" aria-live="assertive" hidden></div>
+
+            <form id="otp-form" novalidate>
+              <div class="otp-grid" id="otp-inputs" role="group" aria-label="کد تأیید ۶ رقمی">
+                <input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="1" placeholder=" " aria-label="رقم اول" />
+                <input type="text" inputmode="numeric" maxlength="1" placeholder=" " aria-label="رقم دوم" />
+                <input type="text" inputmode="numeric" maxlength="1" placeholder=" " aria-label="رقم سوم" />
+                <input type="text" inputmode="numeric" maxlength="1" placeholder=" " aria-label="رقم چهارم" />
+                <input type="text" inputmode="numeric" maxlength="1" placeholder=" " aria-label="رقم پنجم" />
+                <input type="text" inputmode="numeric" maxlength="1" placeholder=" " aria-label="رقم ششم" />
+              </div>
+
+              <p class="field-error" id="otp-error" hidden></p>
+
+              <div class="otp-meta">
+                <span id="otp-timer" aria-live="polite">ارسال مجدد تا ۰۱:۰۰</span>
+                <button type="button" id="otp-resend" disabled>ارسال مجدد کد</button>
+              </div>
+
+              <div class="otp-actions">
+                <button class="btn-primary" type="submit" id="otp-submit">
+                  <span class="spinner" aria-hidden="true" hidden></span>
+                  <span class="btn-label">تأیید و ادامه</span>
+                  <svg class="btn-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M19 12H5" />
+                    <path d="M11 18l-6-6 6-6" />
+                  </svg>
+                </button>
+                <button class="btn-ghost" type="button" id="otp-edit-mobile">
+                  ویرایش شماره موبایل
+                </button>
+              </div>
+            </form>
+
+            <div class="notice notice--info" style="margin-top: 14px">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v5" stroke-linecap="round" />
+                <circle cx="12" cy="7.8" r="1" fill="currentColor" stroke="none" />
+              </svg>
+              <div class="notice-body">
+                <strong>کد نمایشی</strong>
+                <p>برای ادامه، کد ۱۲۳۴۵۶ را وارد کنید. هیچ پیامکی ارسال نمی‌شود.</p>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <script src="assets/auth.js" defer></script>
+  </body>
+</html>
